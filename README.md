@@ -8,6 +8,7 @@
   Plataforma SaaS de comércio digital e gestão de pedidos.
 </p>
 
+[![CI](https://github.com/dinhomendonca-spa/lojas-ai/actions/workflows/ci.yml/badge.svg?branch=fix%2Fsecurity-dependencies)](https://github.com/dinhomendonca-spa/lojas-ai/actions/runs/47577011158)
 ![Next.js](https://img.shields.io/badge/Next.js-16.5.0-black?logo=nextdotjs)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
@@ -268,8 +269,7 @@ para automatizar:
 5. Auditoria de dependências.
 6. Build de produção.
 
-A primeira execução remota do pipeline ainda precisa
-ser validada.
+A primeira execução remota do pipeline foi aprovada em 41 segundos, com todas as verificações concluídas com sucesso.
 
 ## Organização do repositório
 
@@ -410,7 +410,7 @@ npm run build
 
 ## Status e próximos passos
 
-- Validar a primeira execução do GitHub Actions.
+- Manter a integração contínua nas próximas alterações.
 - Concluir testes financeiros em sandbox.
 - Automatizar testes de integração com PostgreSQL.
 - Ampliar os testes de interface e checkout.
