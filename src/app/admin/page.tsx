@@ -276,9 +276,26 @@ export default function AdminPage() {
             return;
           }
 
-          setStatusAcesso(
-            resultado
-          );
+          const fimPeriodo =
+            resultado.fimPeriodo ??
+            resultado.fim_periodo ??
+            null;
+
+          const fimEmMs = fimPeriodo
+            ? new Date(fimPeriodo).getTime()
+            : NaN;
+
+          const diasCalculados = Number.isFinite(fimEmMs)
+            ? Math.max(0, Math.ceil((fimEmMs - Date.now()) / 86_400_000))
+            : undefined;
+
+          setStatusAcesso({
+            ...resultado,
+            diasRestantesAssinatura:
+              resultado.diasRestantesAssinatura ??
+              resultado.diasRestantes ??
+              diasCalculados,
+          });
         } catch (error) {
           console.error(
             "Erro ao consultar status:",
@@ -352,34 +369,10 @@ export default function AdminPage() {
       ?.diasRestantesTeste ??
     0;
 
-  const fimPeriodoAssinatura =
-    statusAcesso?.fimPeriodo ??
-    statusAcesso?.fim_periodo ??
-    null;
-
-  const diasCalculadosAssinatura =
-    fimPeriodoAssinatura
-      ? Math.max(
-          0,
-          Math.ceil(
-            (new Date(
-              fimPeriodoAssinatura
-            ).getTime() -
-              Date.now()) /
-              (24 *
-                60 *
-                60 *
-                1000)
-          )
-        )
-      : null;
-
   const diasRestantesAssinatura =
-    statusAcesso
-      ?.diasRestantesAssinatura ??
-    statusAcesso
-      ?.diasRestantes ??
-    diasCalculadosAssinatura;
+    statusAcesso?.diasRestantesAssinatura ??
+    statusAcesso?.diasRestantes ??
+    null;
 
   const estaEmAssinatura =
     statusAcesso

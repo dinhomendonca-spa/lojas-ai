@@ -21,7 +21,6 @@ import {
 } from "lucide-react";
 
 import {
-  useCallback,
   useEffect,
   useState,
 } from "react";
@@ -62,15 +61,19 @@ export default function PublicarLojaPage() {
     salvarLoja,
   } = useStore();
 
-  const [
-    quantidadeProdutos,
-    setQuantidadeProdutos,
-  ] = useState(0);
+  const lojaId = loja?.id;
+  const [resultadoProdutos, setResultadoProdutos] = useState<{
+    lojaId: NonNullable<typeof lojaId>;
+    quantidade: number;
+  } | null>(null);
 
-  const [
-    carregandoProdutos,
-    setCarregandoProdutos,
-  ] = useState(true);
+  const quantidadeProdutos =
+    resultadoProdutos && resultadoProdutos.lojaId === lojaId
+      ? resultadoProdutos.quantidade
+      : 0;
+
+  const carregandoProdutos =
+    Boolean(lojaId) && resultadoProdutos?.lojaId !== lojaId;
 
   const [
     publicando,
@@ -82,106 +85,52 @@ export default function PublicarLojaPage() {
     setEntrandoPainel,
   ] = useState(false);
 
-  const [
-    publicada,
-    setPublicada,
-  ] = useState(false);
+  const publicada = Boolean(
+    loja?.configuracao_concluida && loja?.ativo
+  );
 
   const [
     linkCopiado,
     setLinkCopiado,
   ] = useState(false);
 
-  const carregarProdutos =
-    useCallback(
-      async () => {
-        if (!loja?.id) {
-          setQuantidadeProdutos(
-            0
-          );
-
-          setCarregandoProdutos(
-            false
-          );
-
-          return;
-        }
-
-        try {
-          setCarregandoProdutos(
-            true
-          );
-
-          const {
-            count,
-            error,
-          } =
-            await supabase
-              .from("produtos")
-              .select(
-                "id",
-                {
-                  count:
-                    "exact",
-
-                  head:
-                    true,
-                }
-              )
-              .eq(
-                "loja_id",
-                loja.id
-              )
-              .eq(
-                "ativo",
-                true
-              );
-
-          if (error) {
-            throw error;
-          }
-
-          setQuantidadeProdutos(
-            count ?? 0
-          );
-        } catch (error) {
-          console.error(
-            "Erro ao contar produtos:",
-            error
-          );
-
-          setQuantidadeProdutos(
-            0
-          );
-        } finally {
-          setCarregandoProdutos(
-            false
-          );
-        }
-      },
-      [
-        loja?.id,
-      ]
-    );
-
   useEffect(() => {
-    carregarProdutos();
-  }, [
-    carregarProdutos,
-  ]);
+    if (!lojaId) return;
 
-  useEffect(() => {
-    if (
-      loja?.configuracao_concluida
-    ) {
-      setPublicada(
-        Boolean(loja.ativo)
-      );
+    let ativo = true;
+    const controller = new AbortController();
+
+    async function carregarProdutos(id: NonNullable<typeof lojaId>) {
+      let quantidade = 0;
+
+      try {
+        const { count, error } = await supabase
+          .from("produtos")
+          .select("id", { count: "exact", head: true })
+          .eq("loja_id", id)
+          .eq("ativo", true)
+          .abortSignal(controller.signal);
+
+        if (error) throw error;
+        quantidade = count ?? 0;
+      } catch (error) {
+        if (ativo) {
+          console.error("Erro ao contar produtos:", error);
+        }
+      }
+
+      if (ativo) {
+        setResultadoProdutos({ lojaId: id, quantidade });
+      }
     }
-  }, [
-    loja?.configuracao_concluida,
-    loja?.ativo,
-  ]);
+
+    void carregarProdutos(lojaId);
+
+    return () => {
+      ativo = false;
+      controller.abort();
+    };
+  }, [lojaId]);
 
   const identidadeConcluida =
     Boolean(
@@ -376,7 +325,6 @@ export default function PublicarLojaPage() {
             true,
         });
 
-        setPublicada(true);
       } catch (error) {
         console.error(
           "Erro ao publicar loja:",

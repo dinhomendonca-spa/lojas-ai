@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { supabase } from "@/lib/supabase";
 import { useStore } from "@/context/StoreContext";
@@ -44,37 +44,41 @@ export default function HorariosPage() {
   const [salvo, setSalvo] =
     useState(false);
 
-  useEffect(() => {
-    if (!loja) {
-      return;
+  const dados = loja as (typeof loja & {
+    usar_horario?: boolean;
+    horario_abertura?: string;
+    horario_fechamento?: string;
+    mensagem_fora_horario?: string;
+  }) | null | undefined;
+
+  const configuracaoAtual = dados
+    ? JSON.stringify([
+        dados.id,
+        dados.usar_horario ?? false,
+        dados.horario_abertura?.slice(0, 5) || "18:00",
+        dados.horario_fechamento?.slice(0, 5) || "23:59",
+        dados.mensagem_fora_horario ||
+          "No momento estamos fechados. Volte no nosso horário de atendimento.",
+      ])
+    : null;
+
+  const [configuracaoAnterior, setConfiguracaoAnterior] =
+    useState<string | null>(null);
+
+  // Sincroniza o formulário somente quando a configuração da loja muda.
+  if (configuracaoAtual !== configuracaoAnterior) {
+    setConfiguracaoAnterior(configuracaoAtual);
+
+    if (dados) {
+      setUsarHorario(dados.usar_horario ?? false);
+      setHorarioAbertura(dados.horario_abertura?.slice(0, 5) || "18:00");
+      setHorarioFechamento(dados.horario_fechamento?.slice(0, 5) || "23:59");
+      setMensagemForaHorario(
+        dados.mensagem_fora_horario ||
+          "No momento estamos fechados. Volte no nosso horário de atendimento."
+      );
     }
-
-    const dados = loja as typeof loja & {
-      usar_horario?: boolean;
-      horario_abertura?: string;
-      horario_fechamento?: string;
-      mensagem_fora_horario?: string;
-    };
-
-    setUsarHorario(
-      dados.usar_horario ?? false
-    );
-
-    setHorarioAbertura(
-      dados.horario_abertura?.slice(0, 5) ||
-        "18:00"
-    );
-
-    setHorarioFechamento(
-      dados.horario_fechamento?.slice(0, 5) ||
-        "23:59"
-    );
-
-    setMensagemForaHorario(
-      dados.mensagem_fora_horario ||
-        "No momento estamos fechados. Volte no nosso horário de atendimento."
-    );
-  }, [loja]);
+  }
 
   const salvar = async () => {
     if (!loja) {

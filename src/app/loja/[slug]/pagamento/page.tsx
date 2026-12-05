@@ -19,7 +19,6 @@ import {
 } from "qrcode.react";
 
 import {
-  useEffect,
   useMemo,
   useRef,
   useState,
@@ -41,18 +40,24 @@ import {
   gerarPix,
 } from "@/lib/pix";
 
-import {
-  supabase,
-} from "@/lib/supabase";
-
 import MercadoPagoCard from "@/components/MercadoPagoCard";
 
 type FormaPagamento =
   | "pix"
   | "cartao";
 
+type PedidoPix = {
+  pedidoId: number;
+  tokenPublico: string;
+  subtotal: number;
+  taxaEntrega: number;
+  total: number;
+  itens: { id: number; nome: string; preco: number; quantidade: number; subtotal: number }[];
+};
+
 type PagamentoAprovado = {
   pedidoId: number;
+  tokenPublico: string;
 
   orderId:
     string | null;
@@ -109,7 +114,7 @@ export default function PagamentoPage() {
   ] = useState(false);
 
   const [
-    formaPagamento,
+    formaPreferida,
     setFormaPagamento,
   ] =
     useState<FormaPagamento>(
@@ -121,11 +126,24 @@ export default function PagamentoPage() {
     setPagamentoCartaoConcluido,
   ] = useState(false);
 
-  const [pedidoPixId, setPedidoPixId] =
-    useState<number | null>(null);
+  const [registroPix, setRegistroPix] = useState<{ assinatura: string; pedido: PedidoPix } | null>(null);
+  const registroPixEmAndamento = useRef<Promise<PedidoPix> | null>(null);
+  const chavesPix = useRef(new Map<string, string>());
 
-  const registroPixEmAndamento =
-    useRef<Promise<number> | null>(null);
+  const payloadPix = {
+    lojaId: loja?.id,
+    itens: itens.map(({ id, quantidade }) => ({ id, quantidade })).sort((a, b) => a.id - b.id),
+    clienteNome: dadosCheckout.clienteNome.trim(),
+    clienteTelefone: dadosCheckout.clienteTelefone.replace(/\D/g, ""),
+    tipoEntrega: dadosCheckout.tipoEntrega,
+    rua: dadosCheckout.tipoEntrega === "entrega" ? dadosCheckout.rua.trim() : "",
+    numero: dadosCheckout.tipoEntrega === "entrega" ? dadosCheckout.numero.trim() : "",
+    bairro: dadosCheckout.tipoEntrega === "entrega" ? dadosCheckout.bairro.trim() : "",
+    complemento: dadosCheckout.tipoEntrega === "entrega" ? dadosCheckout.complemento.trim() : "",
+  };
+  const assinaturaPix = JSON.stringify(payloadPix);
+  const pedidoPix = registroPix?.assinatura === assinaturaPix ? registroPix.pedido : null;
+  const pedidoPixId = pedidoPix?.pedidoId ?? null;
 
   /*
    * ==========================================
@@ -148,55 +166,12 @@ const cartaoDisponivel =
     loja?.mercado_pago_conectado
   );
 
-console.log(
-  "DEBUG PAGAMENTO LOJA:",
-  {
-    id:
-      loja?.id,
-
-    nome:
-      loja?.nome,
-
-    slug:
-      loja?.slug,
-
-    aceita_pix:
-      loja?.aceita_pix,
-
-    aceita_cartao:
-      loja?.aceita_cartao,
-
-    mercado_pago_conectado:
-      loja?.mercado_pago_conectado,
-
-    cartaoDisponivel,
-  }
-);
-
-  useEffect(() => {
-    if (
-      !pixDisponivel &&
-      cartaoDisponivel
-    ) {
-      setFormaPagamento(
-        "cartao"
-      );
-
-      return;
-    }
-
-    if (
-      pixDisponivel &&
-      !cartaoDisponivel
-    ) {
-      setFormaPagamento(
-        "pix"
-      );
-    }
-  }, [
-    pixDisponivel,
-    cartaoDisponivel,
-  ]);
+  const formaPagamento: FormaPagamento =
+    !pixDisponivel && cartaoDisponivel
+      ? "cartao"
+      : pixDisponivel && !cartaoDisponivel
+        ? "pix"
+        : formaPreferida;
 
   /*
    * ==========================================
@@ -212,16 +187,15 @@ console.log(
       false
     );
 
-  const taxaEntrega =
-    dadosCheckout.tipoEntrega ===
-      "entrega" &&
-    !taxaACombinar
-      ? dadosCheckout.taxaEntrega
-      : 0;
-
-  const total =
-    valorTotal +
-    taxaEntrega;
+  const pixOficial = formaPagamento === "pix" ? pedidoPix : null;
+  const taxaEntrega = pixOficial?.taxaEntrega ?? (
+    dadosCheckout.tipoEntrega === "entrega" && !taxaACombinar
+      ? dadosCheckout.taxaEntrega : 0
+  );
+  const total = pixOficial?.total ?? (valorTotal + taxaEntrega);
+  const itensResumo = pixOficial?.itens ?? itens.map((item) => ({
+    ...item, subtotal: item.preco * item.quantidade,
+  }));
 
   /*
    * ==========================================
@@ -314,6 +288,8 @@ console.log(
    * ==========================================
    */
 
+  const cidadePix = loja?.cidade || "BRASIL";
+
   const pixCopiaECola =
     useMemo(() => {
       if (
@@ -344,10 +320,7 @@ console.log(
                 25
               ),
 
-          cidade: (
-            loja?.cidade ||
-            "BRASIL"
-          )
+          cidade: cidadePix
             .toUpperCase()
             .normalize(
               "NFD"
@@ -381,7 +354,7 @@ console.log(
       pixDisponivel,
       chavePix,
       nomeLoja,
-      loja?.cidade,
+      cidadePix,
       total,
     ]);
 
@@ -430,18 +403,19 @@ console.log(
   const criarMensagemWhatsApp = (
     pedidoId: number,
     pagamento:
-      FormaPagamento
+      FormaPagamento,
+    oficial?: PedidoPix
   ) => {
+    const taxaMensagem = oficial?.taxaEntrega ?? taxaEntrega;
     const produtos =
-      itens
+      (oficial?.itens ?? itensResumo)
         .map(
           (
             item
           ) =>
             `• ${item.quantidade}x ${item.nome}
   ${formatarPreco(
-    item.preco *
-      item.quantidade
+    item.subtotal
   )}`
         )
         .join(
@@ -485,10 +459,10 @@ ${[
       "entrega"
         ? taxaACombinar
           ? "Entrega: A combinar"
-          : taxaEntrega === 0
+          : taxaMensagem === 0
             ? "Entrega: Grátis"
             : `Entrega: ${formatarPreco(
-                taxaEntrega
+                taxaMensagem
               )}`
         : "Retirada: Grátis";
 
@@ -525,13 +499,13 @@ ${recebimento}
 💰 *RESUMO*
 
 Subtotal: ${formatarPreco(
-      valorTotal
+      oficial?.subtotal ?? valorTotal
     )}
 
 ${textoEntrega}
 
 *Total: ${formatarPreco(
-      total
+      oficial?.total ?? total
     )}*${avisoTaxa}
 
 💳 Pagamento: ${textoPagamento}
@@ -604,7 +578,10 @@ ${textoEntrega}
       }
 
       if (
-        !dados.pedidoId
+        !Number.isSafeInteger(dados.pedidoId) ||
+        dados.pedidoId <= 0 ||
+        typeof dados.tokenPublico !== "string" ||
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(dados.tokenPublico)
       ) {
         alert(
           "Pagamento aprovado, mas o pedido não foi identificado."
@@ -628,7 +605,7 @@ ${textoEntrega}
         );
 
         router.push(
-          `/loja/${loja.slug}/pedido/${dados.pedidoId}`
+          `/loja/${loja.slug}/pedido/${dados.pedidoId}#token=${encodeURIComponent(dados.tokenPublico)}`
         );
       } catch (
         error
@@ -654,216 +631,88 @@ ${textoEntrega}
    * ==========================================
    */
 
-  const registrarPedidoPix =
-    async () => {
-      if (!loja) {
-        throw new Error(
-          "Loja não identificada."
-        );
+  const registrarPedidoPix = async (): Promise<PedidoPix> => {
+    if (!loja) throw new Error("Loja não identificada.");
+    if (pedidoPix) return pedidoPix;
+    if (registroPixEmAndamento.current) return registroPixEmAndamento.current;
+
+    const registrar = async (): Promise<PedidoPix> => {
+      // O hash evita incluir dados pessoais no nome da chave de sessão.
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(assinaturaPix));
+      const hash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+      const chaveSessao = `lojas_ai_pix_v2_${hash}`;
+      let chave = chavesPix.current.get(assinaturaPix);
+      if (!chave) {
+        chave = window.sessionStorage.getItem(chaveSessao) || crypto.randomUUID();
+        window.sessionStorage.setItem(chaveSessao, chave);
+        chavesPix.current.set(assinaturaPix, chave);
       }
 
-      if (pedidoPixId) {
-        return pedidoPixId;
+      const resposta = await fetch("/api/pedidos/criar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ ...payloadPix, chaveIdempotencia: chave }),
+      });
+      const dados = await resposta.json();
+      if (!resposta.ok || dados.sucesso !== true) {
+        throw new Error(typeof dados.erro === "string" ? dados.erro : "Não foi possível criar o pedido.");
       }
-
-      const chaveSessao =
-        `lojas_ai_pedido_pix_${loja.id}_${dadosCheckout.clienteTelefone.replace(/\D/g, "")}_${itens
-          .map((item) => `${item.id}x${item.quantidade}`)
-          .join("-")}_${total.toFixed(2)}`;
-
-      const pedidoSalvo =
-        Number(
-          window.sessionStorage.getItem(
-            chaveSessao
-          )
-        );
-
-      if (
-        Number.isInteger(pedidoSalvo) &&
-        pedidoSalvo > 0
-      ) {
-        setPedidoPixId(pedidoSalvo);
-        return pedidoSalvo;
+      if (!Number.isSafeInteger(dados.pedidoId) || dados.pedidoId <= 0 ||
+          typeof dados.tokenPublico !== "string" ||
+          ![dados.subtotal, dados.taxaEntrega, dados.total].every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0) || dados.total <= 0) {
+        throw new Error("Resposta inválida do servidor.");
       }
-
-      if (registroPixEmAndamento.current) {
-        return registroPixEmAndamento.current;
+      // A consulta retorna também os nomes e preços efetivamente registrados.
+      const consulta = await fetch("/api/pedidos/acompanhar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ pedidoId: dados.pedidoId, tokenPublico: dados.tokenPublico }),
+      });
+      const acompanhamento = await consulta.json();
+      if (!consulta.ok || acompanhamento.sucesso !== true ||
+          acompanhamento.pedido?.id !== dados.pedidoId ||
+          acompanhamento.pedido?.loja_id !== loja.id ||
+          !Array.isArray(acompanhamento.pedido?.pedido_itens)) {
+        throw new Error("Pedido registrado, mas não foi possível consultar o resumo. Tente novamente.");
       }
-
-      const registrar = async () => {
-
-      const {
-        data:
-          pedido,
-
-        error:
-          erroPedido,
-      } =
-        await supabase
-          .from(
-            "pedidos"
-          )
-          .insert({
-            loja_id:
-              loja.id,
-
-            cliente_nome:
-              dadosCheckout.clienteNome.trim(),
-
-            cliente_telefone:
-              dadosCheckout.clienteTelefone.trim(),
-
-            status:
-              "novo",
-
-            tipo_entrega:
-              dadosCheckout.tipoEntrega,
-
-            forma_pagamento:
-              "pix",
-
-            subtotal:
-              valorTotal,
-
-            taxa_entrega:
-              taxaEntrega,
-
-            total,
-
-            rua:
-              dadosCheckout.tipoEntrega ===
-              "entrega"
-                ? dadosCheckout.rua.trim()
-                : "",
-
-            numero:
-              dadosCheckout.tipoEntrega ===
-              "entrega"
-                ? dadosCheckout.numero.trim()
-                : "",
-
-            bairro:
-              dadosCheckout.tipoEntrega ===
-              "entrega"
-                ? dadosCheckout.bairro.trim()
-                : "",
-
-            complemento:
-              dadosCheckout.tipoEntrega ===
-              "entrega"
-                ? dadosCheckout.complemento.trim()
-                : "",
-          })
-          .select(
-            "id"
-          )
-          .single();
-
-      if (
-        erroPedido
-      ) {
-        throw erroPedido;
-      }
-
-      if (
-        !pedido
-      ) {
-        throw new Error(
-          "Pedido não retornado pelo banco."
-        );
-      }
-
-      const itensPedido =
-        itens.map(
-          (
-            item
-          ) => ({
-            pedido_id:
-              pedido.id,
-
-            produto_id:
-              item.id,
-
-            nome:
-              item.nome,
-
-            preco:
-              item.preco,
-
-            quantidade:
-              item.quantidade,
-
-            subtotal:
-              item.preco *
-              item.quantidade,
-          })
-        );
-
-      const {
-        error:
-          erroItens,
-      } =
-        await supabase
-          .from(
-            "pedido_itens"
-          )
-          .insert(
-            itensPedido
-          );
-
-      if (
-        erroItens
-      ) {
-        throw erroItens;
-      }
-
-        const idCriado = Number(
-          pedido.id
-        );
-
-        setPedidoPixId(idCriado);
-        window.sessionStorage.setItem(
-          chaveSessao,
-          String(idCriado)
-        );
-
-        return idCriado;
+      const resultado: PedidoPix = {
+        pedidoId: dados.pedidoId,
+        tokenPublico: dados.tokenPublico,
+        subtotal: dados.subtotal,
+        taxaEntrega: dados.taxaEntrega,
+        total: dados.total,
+        itens: acompanhamento.pedido.pedido_itens,
       };
-
-      registroPixEmAndamento.current =
-        registrar();
-
-      try {
-        return await registroPixEmAndamento.current;
-      } finally {
-        registroPixEmAndamento.current = null;
-      }
+      setRegistroPix({ assinatura: assinaturaPix, pedido: resultado });
+      return resultado;
     };
+    registroPixEmAndamento.current = registrar();
+    try {
+      return await registroPixEmAndamento.current;
+    } finally {
+      registroPixEmAndamento.current = null;
+    }
+  };
 
-  useEffect(() => {
-    if (
-      !loja ||
-      !pixDisponivel ||
-      itens.length === 0 ||
-      !dadosCheckout.clienteNome.trim() ||
-      !dadosCheckout.clienteTelefone.trim()
-    ) {
+  const prepararPedidoPix = async () => {
+    if (salvandoPedido || !loja || !pixDisponivel || !pixCopiaECola ||
+        itens.length === 0 || !dadosCheckout.clienteNome.trim() ||
+        !dadosCheckout.clienteTelefone.trim()) {
       return;
     }
 
-    registrarPedidoPix().catch((error) => {
-      console.error(
-        "Erro ao preparar pedido Pix:",
-        error
-      );
-    });
-  }, [
-    loja?.id,
-    pixDisponivel,
-    itens.length,
-    dadosCheckout.clienteNome,
-    dadosCheckout.clienteTelefone,
-  ]);
+    try {
+      setSalvandoPedido(true);
+      await registrarPedidoPix();
+    } catch (error) {
+      console.error("Erro ao preparar pedido Pix:", error);
+      alert(error instanceof Error ? error.message : "Não foi possível registrar o pedido. Tente novamente.");
+    } finally {
+      setSalvandoPedido(false);
+    }
+  };
 
   /*
    * ==========================================
@@ -943,13 +792,14 @@ ${textoEntrega}
           true
         );
 
-        const pedidoId =
-          await registrarPedidoPix();
+        const oficial = await registrarPedidoPix();
+        const pedidoId = oficial.pedidoId;
 
         const mensagem =
           criarMensagemWhatsApp(
             pedidoId,
-            "pix"
+            "pix",
+            oficial
           );
 
         const linkWhatsApp =
@@ -960,17 +810,15 @@ ${textoEntrega}
         if (
           janelaWhatsApp
         ) {
-          janelaWhatsApp.location.href =
-            linkWhatsApp;
+          janelaWhatsApp.opener = null;
+          janelaWhatsApp.location.href = linkWhatsApp;
         } else {
-          window.location.href =
-            linkWhatsApp;
-
+          alert("Permita a abertura de pop-ups para enviar o pedido à loja. Seu pedido já está registrado.");
           return;
         }
 
         router.push(
-          `/loja/${loja.slug}/pedido/${pedidoId}`
+          `/loja/${encodeURIComponent(loja.slug)}/pedido/${pedidoId}#token=${encodeURIComponent(oficial.tokenPublico)}`
         );
       } catch (
         error
@@ -1023,7 +871,7 @@ ${textoEntrega}
 
           <Link
             href={`/loja/${loja?.slug}`}
-            className="mt-5 flex min-h-14 w-full items-center justify-center rounded-2xl bg-zinc-950 px-5 font-bold text-white"
+            className="mt-5 flex min-h-14 w-full items-center justify-center rounded-2xl bg-zinc-950 px-5 font-bold !text-white"
           >
             Voltar para a loja
           </Link>
@@ -1082,7 +930,7 @@ ${textoEntrega}
         <section className="rounded-3xl bg-white p-5 text-center shadow-sm">
 
           <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
-            Total do pedido
+            {formaPagamento === "pix" && !pedidoPix ? "Total estimado do pedido" : "Total do pedido"}
           </p>
 
           <h2 className="mt-1 text-3xl font-extrabold">
@@ -1121,6 +969,7 @@ ${textoEntrega}
                     "pix"
                   )
                 }
+                disabled={salvandoPedido}
                 className={`flex w-full items-center gap-3 rounded-2xl border p-4 text-left transition ${
                   formaPagamento ===
                   "pix"
@@ -1133,7 +982,7 @@ ${textoEntrega}
                   className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
                     formaPagamento ===
                     "pix"
-                      ? "bg-blue-600 text-white"
+                      ? "bg-blue-600 !text-white"
                       : "bg-zinc-100 text-zinc-700"
                   }`}
                 >
@@ -1158,7 +1007,7 @@ ${textoEntrega}
                   className={`flex h-6 w-6 items-center justify-center rounded-full border ${
                     formaPagamento ===
                     "pix"
-                      ? "border-blue-600 bg-blue-600 text-white"
+                      ? "border-blue-600 bg-blue-600 !text-white"
                       : "border-zinc-300"
                   }`}
                 >
@@ -1181,6 +1030,7 @@ ${textoEntrega}
                     "cartao"
                   )
                 }
+                disabled={salvandoPedido || Boolean(pedidoPixId)}
                 className={`flex w-full items-center gap-3 rounded-2xl border p-4 text-left transition ${
                   formaPagamento ===
                   "cartao"
@@ -1193,7 +1043,7 @@ ${textoEntrega}
                   className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
                     formaPagamento ===
                     "cartao"
-                      ? "bg-blue-600 text-white"
+                      ? "bg-blue-600 !text-white"
                       : "bg-zinc-100 text-zinc-700"
                   }`}
                 >
@@ -1227,7 +1077,7 @@ ${textoEntrega}
                   className={`flex h-6 w-6 items-center justify-center rounded-full border ${
                     formaPagamento ===
                     "cartao"
-                      ? "border-blue-600 bg-blue-600 text-white"
+                      ? "border-blue-600 bg-blue-600 !text-white"
                       : "border-zinc-300"
                   }`}
                 >
@@ -1240,6 +1090,12 @@ ${textoEntrega}
                 </div>
 
               </button>
+            )}
+
+            {pedidoPixId && cartaoDisponivel && (
+              <p className="text-xs text-amber-700">
+                Este pedido já foi registrado por Pix. Conclua o pagamento antes de iniciar outro pedido.
+              </p>
             )}
 
             {!pixDisponivel &&
@@ -1275,10 +1131,19 @@ ${textoEntrega}
             <div className="mt-3 rounded-2xl bg-amber-50 p-3 text-left text-xs leading-5 text-amber-800">
               {pedidoPixId
                 ? `Pedido #${pedidoPixId} registrado. Depois de pagar, volte aqui e toque em “Já paguei — enviar pedido”.`
-                : "Estamos registrando seu pedido antes do pagamento..."}
+                : "Prepare seu pedido antes de pagar por Pix."}
             </div>
 
-            {pixCopiaECola ? (
+            {pixCopiaECola && !pedidoPixId ? (
+              <button
+                type="button"
+                onClick={prepararPedidoPix}
+                disabled={salvandoPedido || !loja || !dadosCheckout.clienteNome.trim() || !dadosCheckout.clienteTelefone.trim()}
+                className="mt-4 flex min-h-12 w-full items-center justify-center rounded-2xl bg-blue-600 px-4 text-sm font-bold !text-white disabled:opacity-50"
+              >
+                {salvandoPedido ? "Registrando pedido..." : "Preparar pagamento Pix"}
+              </button>
+            ) : pixCopiaECola ? (
               <>
 
                 <div className="mx-auto mt-4 flex w-fit rounded-3xl bg-white p-2 ring-1 ring-zinc-100">
@@ -1303,7 +1168,7 @@ ${textoEntrega}
                   onClick={
                     copiarPix
                   }
-                  className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-zinc-950 px-4 text-sm font-bold text-white"
+                  className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-zinc-950 px-4 text-sm font-bold !text-white"
                 >
                   {copiado ? (
                     <>
@@ -1456,7 +1321,7 @@ ${textoEntrega}
 
           <div className="mt-4 space-y-3">
 
-            {itens.map(
+            {itensResumo.map(
               (
                 item
               ) => (
@@ -1474,8 +1339,7 @@ ${textoEntrega}
 
                   <span className="font-semibold">
                     {formatarPreco(
-                      item.preco *
-                        item.quantidade
+                      item.subtotal
                     )}
                   </span>
 
@@ -1606,9 +1470,11 @@ ${textoEntrega}
             disabled={
               salvandoPedido ||
               !pixDisponivel ||
+              !pedidoPixId ||
+              !pixCopiaECola ||
               !whatsappLoja
             }
-            className="mx-auto flex h-16 w-full max-w-md items-center justify-between rounded-2xl bg-green-600 px-5 text-white shadow-xl transition disabled:bg-zinc-300"
+            className="mx-auto flex h-16 w-full max-w-md items-center justify-between rounded-2xl bg-green-600 px-5 !text-white shadow-xl transition disabled:bg-zinc-300"
           >
 
             <div className="flex items-center gap-3">

@@ -1,959 +1,700 @@
-import {
-  NextRequest,
-  NextResponse,
-} from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
 
 import {
-  createClient,
-} from "@supabase/supabase-js";
+  validarOrderFinanceira,
+  valorEmCentavos,
+} from "@/lib/mercadopago/validacao";
 
-import crypto from "crypto";
+import {
+  gerarReferenciaFinanceira,
+} from "@/lib/mercadopago/referencia";
 
-export const runtime =
-  "nodejs";
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
-export const dynamic =
-  "force-dynamic";
+const UUID =
+  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 
-type ItemRecebido = {
-  id: number;
-  quantidade: number;
-};
-
-type CorpoPagamento = {
-  loja_id?: number;
-
-  itens?: ItemRecebido[];
-
-  cliente_nome?: string;
-
-  cliente_telefone?: string;
-
-  tipo_entrega?:
-    | "entrega"
-    | "retirada";
-
-  rua?: string;
-  numero?: string;
-  bairro?: string;
-  complemento?: string;
-
-  token?: string;
-
-  payment_method_id?: string;
-
-  payment_type_id?: string;
-
-  installments?: number;
-
-  payer?: {
-    email?: string;
-
-    identification?: {
-      type?: string;
-      number?: string;
-    };
-  };
-};
-
-export async function POST(
-  request: NextRequest
+function responder(
+  dados: Record<string, unknown>,
+  status = 200
 ) {
+  return NextResponse.json(dados, {
+    status,
+    headers: {
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+function objeto(
+  valor: unknown
+): valor is Record<string, unknown> {
+  return (
+    typeof valor === "object" &&
+    valor !== null &&
+    !Array.isArray(valor)
+  );
+}
+
+function texto(
+  valor: unknown,
+  maximo: number
+): string {
+  if (typeof valor !== "string") {
+    return "";
+  }
+
+  const resultado = valor.trim();
+
+  if (resultado.length > maximo) {
+    throw new Error("Campo excede o limite permitido.");
+  }
+
+  return resultado;
+}
+
+function inteiro(
+  valor: unknown
+): valor is number {
+  return (
+    typeof valor === "number" &&
+    Number.isSafeInteger(valor) &&
+    valor > 0
+  );
+}
+
+export async function POST(request: NextRequest) {
+
+  // Bloqueio temporario ate a conclusao dos testes.
+
+  if (
+    process.env.MERCADO_PAGO_CARTAO_HABILITADO !== "true"
+  ) {
+    return responder({
+      success: false,
+      error: "Pagamento por cartao temporariamente indisponivel.",
+    }, 503);
+  }
+
   try {
-    const supabaseUrl =
-      process.env
-        .NEXT_PUBLIC_SUPABASE_URL;
 
-    const serviceRoleKey =
-      process.env
-        .SUPABASE_SERVICE_ROLE_KEY;
+    const tamanho = Number(
+      request.headers.get("content-length") ?? 0
+    );
 
-    if (!supabaseUrl) {
-      throw new Error(
-        "NEXT_PUBLIC_SUPABASE_URL não configurado."
-      );
+    if (tamanho > 65536) {
+      return responder({
+        error: "Requisicao muito grande.",
+      }, 413);
     }
 
-    if (!serviceRoleKey) {
-      throw new Error(
-        "SUPABASE_SERVICE_ROLE_KEY não configurado."
-      );
-    }
-
-    const body =
-      (
-        await request.json()
-      ) as CorpoPagamento;
-
-    const lojaId =
-      Number(
-        body.loja_id
-      );
+    const bruto = await request.text();
 
     if (
-      !Number.isInteger(
-        lojaId
-      ) ||
-      lojaId <= 0
+      Buffer.byteLength(bruto, "utf8") > 65536
     ) {
-      return NextResponse.json(
-        {
-          error:
-            "Loja inválida.",
-        },
-        {
-          status: 400,
-        }
-      );
+      return responder({
+        error: "Requisicao muito grande.",
+      }, 413);
     }
+
+    let body: unknown;
+
+    try {
+      body = JSON.parse(bruto);
+    } catch {
+      return responder({
+        error: "JSON invalido.",
+      }, 400);
+    }
+
+    if (!objeto(body)) {
+      return responder({
+        error: "Requisicao invalida.",
+      }, 400);
+    }
+
+    if (!inteiro(body.loja_id)) {
+      return responder({
+        error: "Loja invalida.",
+      }, 400);
+    }
+
+    const lojaId = body.loja_id;
 
     if (
-      !Array.isArray(
-        body.itens
-      ) ||
-      body.itens.length === 0
+      typeof body.chave_idempotencia !== "string" ||
+      !UUID.test(body.chave_idempotencia)
     ) {
-      return NextResponse.json(
-        {
-          error:
-            "Carrinho inválido.",
-        },
-        {
-          status: 400,
-        }
-      );
+      return responder({
+        error: "Chave de idempotencia invalida.",
+      }, 400);
     }
+
+    const chave = body.chave_idempotencia.toLowerCase();
 
     if (
-      !body.cliente_nome?.trim() ||
-      !body.cliente_telefone?.trim()
+      !Array.isArray(body.itens) ||
+      body.itens.length < 1 ||
+      body.itens.length > 100
     ) {
-      return NextResponse.json(
-        {
-          error:
-            "Dados do cliente incompletos.",
-        },
-        {
-          status: 400,
-        }
-      );
+      return responder({
+        error: "Carrinho invalido.",
+      }, 400);
     }
 
-    if (
-      !body.token ||
-      !body.payment_method_id ||
-      !body.payment_type_id ||
-      !body.payer?.email
-    ) {
-      return NextResponse.json(
-        {
-          error:
-            "Dados do cartão incompletos.",
-        },
-        {
-          status: 400,
-        }
-      );
-    }
+    const itens: {
+      id: number;
+      quantidade: number;
+    }[] = [];
 
-    const installments =
-      Number(
-        body.installments ??
-          1
-      );
+    const ids = new Set<number>();
 
-    if (
-      !Number.isInteger(
-        installments
-      ) ||
-      installments <= 0
-    ) {
-      return NextResponse.json(
-        {
-          error:
-            "Número de parcelas inválido.",
-        },
-        {
-          status: 400,
-        }
-      );
-    }
-
-    const supabaseAdmin =
-      createClient(
-        supabaseUrl,
-        serviceRoleKey,
-        {
-          auth: {
-            persistSession:
-              false,
-
-            autoRefreshToken:
-              false,
-          },
-        }
-      );
-
-    /*
-     * ======================================
-     * LOJA
-     * ======================================
-     */
-
-    const {
-      data:
-        loja,
-
-      error:
-        erroLoja,
-    } =
-      await supabaseAdmin
-        .from(
-          "lojas"
-        )
-        .select(
-          "id,ativo,aceita_cartao,mercado_pago_conectado,taxa_entrega,taxa_entrega_a_combinar"
-        )
-        .eq(
-          "id",
-          lojaId
-        )
-        .maybeSingle();
-
-    if (
-      erroLoja
-    ) {
-      throw erroLoja;
-    }
-
-    if (!loja) {
-      return NextResponse.json(
-        {
-          error:
-            "Loja não encontrada.",
-        },
-        {
-          status: 404,
-        }
-      );
-    }
-
-    if (
-      loja.ativo !== true ||
-      loja.aceita_cartao !==
-        true ||
-      loja
-        .mercado_pago_conectado !==
-        true
-    ) {
-      return NextResponse.json(
-        {
-          error:
-            "Cartão não disponível nesta loja.",
-        },
-        {
-          status: 403,
-        }
-      );
-    }
-
-    /*
-     * ======================================
-     * MERCADO PAGO DA LOJA
-     * ======================================
-     */
-
-    const {
-      data:
-        conta,
-
-      error:
-        erroConta,
-    } =
-      await supabaseAdmin
-        .from(
-          "mercado_pago_contas"
-        )
-        .select(
-          "access_token"
-        )
-        .eq(
-          "loja_id",
-          lojaId
-        )
-        .maybeSingle();
-
-    if (
-      erroConta
-    ) {
-      throw erroConta;
-    }
-
-    if (
-      !conta?.access_token
-    ) {
-      return NextResponse.json(
-        {
-          error:
-            "Mercado Pago não conectado.",
-        },
-        {
-          status: 403,
-        }
-      );
-    }
-
-    /*
-     * ======================================
-     * PRODUTOS
-     * ======================================
-     */
-
-    const ids =
-      body.itens.map(
-        (
-          item
-        ) =>
-          Number(
-            item.id
-          )
-      );
-
-    const {
-      data:
-        produtos,
-
-      error:
-        erroProdutos,
-    } =
-      await supabaseAdmin
-        .from(
-          "produtos"
-        )
-        .select(
-          "id,loja_id,nome,preco,ativo,estoque,estoque_controlado"
-        )
-        .eq(
-          "loja_id",
-          lojaId
-        )
-        .in(
-          "id",
-          ids
-        );
-
-    if (
-      erroProdutos
-    ) {
-      throw erroProdutos;
-    }
-
-    if (
-      !produtos ||
-      produtos.length !==
-        ids.length
-    ) {
-      return NextResponse.json(
-        {
-          error:
-            "Um ou mais produtos não foram encontrados.",
-        },
-        {
-          status: 400,
-        }
-      );
-    }
-
-    let subtotal =
-      0;
-
-    const itensPedido:
-      {
-        produto_id: number;
-        nome: string;
-        preco: number;
-        quantidade: number;
-        subtotal: number;
-      }[] =
-      [];
-
-    for (
-      const item of
-        body.itens
-    ) {
-      const quantidade =
-        Number(
-          item.quantidade
-        );
+    for (const item of body.itens) {
 
       if (
-        !Number.isInteger(
-          quantidade
-        ) ||
-        quantidade <= 0
+        !objeto(item) ||
+        !inteiro(item.id) ||
+        !inteiro(item.quantidade) ||
+        item.quantidade > 999 ||
+        ids.has(item.id)
       ) {
-        return NextResponse.json(
-          {
-            error:
-              "Quantidade inválida.",
-          },
-          {
-            status: 400,
-          }
-        );
+        return responder({
+          error: "Itens do carrinho invalidos.",
+        }, 400);
       }
 
-      const produto =
-        produtos.find(
-          (
-            p
-          ) =>
-            Number(
-              p.id
-            ) ===
-            Number(
-              item.id
-            )
-        );
+      ids.add(item.id);
 
-      if (!produto) {
-        return NextResponse.json(
-          {
-            error:
-              "Produto não encontrado.",
-          },
-          {
-            status: 400,
-          }
-        );
-      }
-
-      if (
-        produto.ativo !==
-        true
-      ) {
-        return NextResponse.json(
-          {
-            error:
-              `${produto.nome} não está disponível.`,
-          },
-          {
-            status: 400,
-          }
-        );
-      }
-
-      if (
-        produto
-          .estoque_controlado ===
-          true &&
-        Number(
-          produto.estoque
-        ) <
-          quantidade
-      ) {
-        return NextResponse.json(
-          {
-            error:
-              `Estoque insuficiente para ${produto.nome}.`,
-          },
-          {
-            status: 400,
-          }
-        );
-      }
-
-      const preco =
-        Number(
-          produto.preco
-        );
-
-      const subtotalItem =
-        Number(
-          (
-            preco *
-            quantidade
-          ).toFixed(
-            2
-          )
-        );
-
-      subtotal +=
-        subtotalItem;
-
-      itensPedido.push({
-        produto_id:
-          Number(
-            produto.id
-          ),
-
-        nome:
-          produto.nome,
-
-        preco,
-
-        quantidade,
-
-        subtotal:
-          subtotalItem,
+      itens.push({
+        id: item.id,
+        quantidade: item.quantidade,
       });
     }
 
-    subtotal =
-      Number(
-        subtotal.toFixed(
-          2
-        )
-      );
+    itens.sort((a, b) => a.id - b.id);
 
-    /*
-     * ======================================
-     * ENTREGA
-     * ======================================
-     */
+    const nome = texto(body.cliente_nome, 150);
 
-    let taxaEntrega =
-      0;
+    const telefone = texto(
+      body.cliente_telefone,
+      30
+    ).replace(/\D/g, "");
 
     if (
-      body.tipo_entrega ===
-        "entrega"
+      nome.length < 2 ||
+      !/^\d{10,11}$/.test(telefone)
     ) {
-      if (
-        loja
-          .taxa_entrega_a_combinar
-      ) {
-        return NextResponse.json(
-          {
-            error:
-              "A taxa de entrega precisa estar definida antes do pagamento com cartão.",
-          },
-          {
-            status: 400,
-          }
-        );
-      }
-
-      taxaEntrega =
-        Number(
-          loja.taxa_entrega ??
-            0
-        );
+      return responder({
+        error: "Dados do cliente invalidos.",
+      }, 400);
     }
 
-    const total =
-      Number(
-        (
-          subtotal +
-          taxaEntrega
-        ).toFixed(
-          2
-        )
-      );
+    const entrega = body.tipo_entrega;
 
     if (
-      total <= 0
+      entrega !== "entrega" &&
+      entrega !== "retirada"
     ) {
-      return NextResponse.json(
-        {
-          error:
-            "Total inválido.",
+      return responder({
+        error: "Tipo de entrega invalido.",
+      }, 400);
+    }
+
+    const rua = entrega === "entrega"
+      ? texto(body.rua, 250)
+      : "";
+
+    const numero = entrega === "entrega"
+      ? texto(body.numero, 30)
+      : "";
+
+    const bairro = entrega === "entrega"
+      ? texto(body.bairro, 150)
+      : "";
+
+    const complemento = entrega === "entrega"
+      ? texto(body.complemento, 250)
+      : "";
+
+    if (
+      entrega === "entrega" &&
+      (!rua || !numero || !bairro)
+    ) {
+      return responder({
+        error: "Endereco incompleto.",
+      }, 400);
+    }
+
+    const token = texto(body.token, 2048);
+
+    const metodo = texto(
+      body.payment_method_id,
+      50
+    );
+
+    const tipo = texto(
+      body.payment_type_id,
+      30
+    );
+
+    const parcelas = body.installments;
+
+    if (
+      !token ||
+      !/^[a-zA-Z0-9_-]+$/.test(metodo) ||
+      !["credit_card", "debit_card"].includes(tipo) ||
+      !inteiro(parcelas) ||
+      parcelas > 24 ||
+      (tipo === "debit_card" && parcelas !== 1)
+    ) {
+      return responder({
+        error: "Dados do cartao invalidos.",
+      }, 400);
+    }
+
+    if (!objeto(body.payer)) {
+      return responder({
+        error: "Dados do pagador invalidos.",
+      }, 400);
+    }
+
+    const email = texto(body.payer.email, 254);
+
+    if (
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    ) {
+      return responder({
+        error: "E-mail invalido.",
+      }, 400);
+    }
+
+    const identificacao = objeto(
+      body.payer.identification
+    )
+      ? body.payer.identification
+      : null;
+
+    const documentoTipo = identificacao
+      ? texto(identificacao.type, 10)
+      : "";
+
+    const documentoNumero = identificacao
+      ? texto(
+          identificacao.number,
+          30
+        ).replace(/\D/g, "")
+      : "";
+
+    if (
+      (documentoTipo || documentoNumero) &&
+      !(
+        (documentoTipo === "CPF" &&
+          /^\d{11}$/.test(documentoNumero)) ||
+        (documentoTipo === "CNPJ" &&
+          /^\d{14}$/.test(documentoNumero))
+      )
+    ) {
+      return responder({
+        error: "Documento invalido.",
+      }, 400);
+    }
+
+    const valorEsperado = valorEmCentavos(
+      body.total_esperado
+    );
+
+    if (
+      valorEsperado === null ||
+      valorEsperado <= 0
+    ) {
+      return responder({
+        error: "Valor esperado invalido.",
+      }, 400);
+    }
+
+    const supabaseUrl =
+      process.env.NEXT_PUBLIC_SUPABASE_URL;
+
+    const serviceRoleKey =
+      process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+    if (!supabaseUrl || !serviceRoleKey) {
+      return responder({
+        error: "Servico indisponivel.",
+      }, 503);
+    }
+
+    const admin = createClient(
+      supabaseUrl,
+      serviceRoleKey,
+      {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
         },
-        {
-          status: 400,
-        }
-      );
-    }
+      }
+    );
 
-    /*
-     * ======================================
-     * CRIAR PEDIDO ANTES DA COBRANÇA
-     * ======================================
-     */
+    // Verificar disponibilidade da conta financeira.
 
-    const {
-      data:
-        pedido,
-
-      error:
-        erroPedido,
-    } =
-      await supabaseAdmin
-        .from(
-          "pedidos"
-        )
-        .insert({
-          loja_id:
-            lojaId,
-
-          cliente_nome:
-            body
-              .cliente_nome
-              .trim(),
-
-          cliente_telefone:
-            body
-              .cliente_telefone
-              .trim(),
-
-          status:
-            "aguardando_pagamento",
-
-          tipo_entrega:
-            body.tipo_entrega ??
-            "retirada",
-
-          forma_pagamento:
-            "cartao",
-
-          subtotal,
-
-          taxa_entrega:
-            taxaEntrega,
-
-          total,
-
-          rua:
-            body.tipo_entrega ===
-            "entrega"
-              ? body.rua?.trim() ??
-                ""
-              : "",
-
-          numero:
-            body.tipo_entrega ===
-            "entrega"
-              ? body.numero?.trim() ??
-                ""
-              : "",
-
-          bairro:
-            body.tipo_entrega ===
-            "entrega"
-              ? body.bairro?.trim() ??
-                ""
-              : "",
-
-          complemento:
-            body.tipo_entrega ===
-            "entrega"
-              ? body.complemento?.trim() ??
-                ""
-              : "",
-
-          mercado_pago_status:
-            "created",
-        })
-        .select(
-          "id"
-        )
-        .single();
+    const { data: conta, error: erroConta } =
+      await admin
+        .from("mercado_pago_contas")
+        .select(`
+          access_token,
+          mercado_pago_user_id,
+          live_mode,
+          expires_at
+        `)
+        .eq("loja_id", lojaId)
+        .maybeSingle();
 
     if (
-      erroPedido
+      erroConta ||
+      !conta?.access_token ||
+      !conta.mercado_pago_user_id
     ) {
-      throw erroPedido;
+      return responder({
+        error: "Conta financeira indisponivel.",
+      }, 503);
     }
 
-    if (!pedido) {
-      throw new Error(
-        "Pedido não foi criado."
-      );
-    }
-
-    /*
-     * ======================================
-     * ITENS DO PEDIDO
-     * ======================================
-     */
-
-    const itensComPedido =
-      itensPedido.map(
-        (
-          item
-        ) => ({
-          pedido_id:
-            pedido.id,
-
-          ...item,
-        })
-      );
-
-    const {
-      error:
-        erroItens,
-    } =
-      await supabaseAdmin
-        .from(
-          "pedido_itens"
-        )
-        .insert(
-          itensComPedido
-        );
+    // Nao permitir cobrancas reais por padrao.
 
     if (
-      erroItens
+      conta.live_mode !== false &&
+      process.env.MERCADO_PAGO_CARTAO_PRODUCAO !== "true"
     ) {
-      throw erroItens;
+      return responder({
+        error: "Pagamento de producao desabilitado.",
+      }, 503);
     }
 
-    /*
-     * ======================================
-     * CRIAR ORDER NO MERCADO PAGO
-     * ======================================
-     */
+    if (
+      conta.expires_at &&
+      (
+        !Number.isFinite(Date.parse(conta.expires_at)) ||
+        Date.parse(conta.expires_at) <= Date.now()
+      )
+    ) {
+      return responder({
+        error: "Credencial financeira expirada.",
+      }, 503);
+    }
 
-    const idempotencyKey =
-      crypto.randomUUID();
+    // Criacao transacional e idempotente do pedido.
+
+    const {
+      data: pedido,
+      error: erroPedido,
+    } = await admin.rpc(
+      "criar_pedido_pagamento",
+      {
+        p_loja_id: lojaId,
+        p_chave_idempotencia: chave,
+        p_itens: itens,
+        p_cliente_nome: nome,
+        p_cliente_telefone: telefone,
+        p_tipo_entrega: entrega,
+        p_rua: rua,
+        p_numero: numero,
+        p_bairro: bairro,
+        p_complemento: complemento,
+        p_forma_pagamento: "cartao",
+      }
+    );
+
+    if (erroPedido || !objeto(pedido)) {
+      const conflito = erroPedido?.message?.includes(
+        "Chave reutilizada"
+      );
+
+      return responder({
+        error: conflito
+          ? "Solicitacao anterior possui dados diferentes."
+          : "Nao foi possivel registrar o pedido.",
+      }, conflito ? 409 : 422);
+    }
+
+    const pedidoId = pedido.pedidoId;
+    const tokenPublico = pedido.tokenPublico;
+
+    if (
+      !inteiro(pedidoId) ||
+      typeof tokenPublico !== "string" ||
+      !UUID.test(tokenPublico)
+    ) {
+      throw new Error("Resposta do pedido invalida.");
+    }
+
+    const base = {
+      pedidoId,
+      tokenPublico,
+      total: pedido.total,
+    };
+
+    const valorOficial = valorEmCentavos(
+      pedido.total
+    );
+
+    if (
+      valorOficial === null ||
+      valorOficial <= 0 ||
+      valorOficial !== valorEsperado
+    ) {
+      return responder({
+        ...base,
+        success: false,
+        error: "O valor do pedido foi alterado. Nenhuma cobranca iniciada.",
+      }, 409);
+    }
+
+    // Adquirir permissao exclusiva para iniciar a cobranca.
+
+    const {
+      data: tentativa,
+      error: erroTentativa,
+    } = await admin.rpc(
+      "iniciar_cobranca_segura",
+      {
+        p_pedido_id: pedidoId,
+      }
+    );
+
+    if (
+      erroTentativa ||
+      !objeto(tentativa)
+    ) {
+      return responder({
+        ...base,
+        success: false,
+        estado: "indefinido",
+        error: "Nao foi possivel confirmar a situacao financeira.",
+      }, 503);
+    }
+
+    // Repeticoes nunca iniciam outra cobranca.
+
+    if (tentativa.autorizado !== true) {
+
+      const aprovado =
+        tentativa.estado === "aprovado";
+
+      const recusado =
+        tentativa.estado === "recusado";
+
+      return responder({
+        ...base,
+        success: aprovado,
+        estado: tentativa.estado,
+        orderId: tentativa.orderId ?? null,
+        status: tentativa.status ?? null,
+        statusDetail: tentativa.statusDetail ?? null,
+      }, aprovado ? 200 : recusado ? 422 : 202);
+    }
+
+    const tentativaId = tentativa.tentativaId;
+    const chaveFinanceira = tentativa.chaveIdempotencia;
+
+    if (
+      typeof tentativaId !== "string" ||
+      !UUID.test(tentativaId) ||
+      typeof chaveFinanceira !== "string" ||
+      !UUID.test(chaveFinanceira) ||
+      valorEmCentavos(tentativa.valor) !== valorOficial
+    ) {
+      throw new Error("Tentativa financeira invalida.");
+    }
+
+    // Vincular conta e referencia financeira.
+
+    const {
+      data: contexto,
+      error: erroContexto,
+    } = await admin.rpc(
+      "vincular_contexto_cobranca",
+      {
+        p_tentativa_id: tentativaId,
+      }
+    );
 
     const referencia =
-      `pedido-${pedido.id}`;
+      gerarReferenciaFinanceira(tentativaId);
+
+    if (
+      erroContexto ||
+      !objeto(contexto) ||
+      contexto.mercadoPagoUserId !==
+        conta.mercado_pago_user_id ||
+      contexto.liveMode !== conta.live_mode ||
+      contexto.referenciaExterna !== referencia ||
+      valorEmCentavos(contexto.valor) !== valorOficial
+    ) {
+      return responder({
+        ...base,
+        success: false,
+        estado: "indefinido",
+        error: "Contexto financeiro indisponivel.",
+      }, 503);
+    }
+
+    const valor = (valorOficial / 100).toFixed(2);
 
     const payload = {
-      type:
-        "online",
-
-      processing_mode:
-        "automatic",
-
-      total_amount:
-        total.toFixed(
-          2
-        ),
-
-      external_reference:
-        referencia,
+      type: "online",
+      processing_mode: "automatic",
+      total_amount: valor,
+      external_reference: referencia,
 
       payer: {
-        email:
-          body.payer.email,
+        email,
 
-        ...(body.payer
-          .identification
-          ?.type &&
-        body.payer
-          .identification
-          ?.number
+        ...(documentoTipo && documentoNumero
           ? {
-              identification:
-                {
-                  type:
-                    body
-                      .payer
-                      .identification
-                      .type,
-
-                  number:
-                    body
-                      .payer
-                      .identification
-                      .number,
-                },
+              identification: {
+                type: documentoTipo,
+                number: documentoNumero,
+              },
             }
           : {}),
       },
 
       transactions: {
-        payments: [
-          {
-            amount:
-              total.toFixed(
-                2
-              ),
+        payments: [{
+          amount: valor,
 
-            payment_method:
-              {
-                id:
-                  body.payment_method_id,
-
-                type:
-                  body.payment_type_id,
-
-                token:
-                  body.token,
-
-                installments,
-              },
+          payment_method: {
+            id: metodo,
+            type: tipo,
+            token,
+            installments: parcelas,
           },
-        ],
+        }],
       },
     };
 
-    const resposta =
-      await fetch(
+    const marcarIndefinido = async () => {
+
+      await admin.rpc(
+        "finalizar_cobranca_segura",
+        {
+          p_tentativa_id: tentativaId,
+          p_estado: "indefinido",
+          p_order_id: null,
+          p_status: null,
+          p_status_detail: null,
+        }
+      );
+    };
+
+    // Unica tentativa de comunicacao com o provedor.
+
+    try {
+
+      const resposta = await fetch(
         "https://api.mercadopago.com/v1/orders",
         {
-          method:
-            "POST",
+          method: "POST",
 
           headers: {
-            Authorization:
-              `Bearer ${conta.access_token}`,
-
-            "Content-Type":
-              "application/json",
-
-            "X-Idempotency-Key":
-              idempotencyKey,
+            Authorization: `Bearer ${conta.access_token}`,
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": chaveFinanceira,
+            Accept: "application/json",
           },
 
-          body:
-            JSON.stringify(
-              payload
-            ),
-
-          cache:
-            "no-store",
+          body: JSON.stringify(payload),
+          cache: "no-store",
+          redirect: "error",
+          signal: AbortSignal.timeout(15000),
         }
       );
 
-    const dados =
-      await resposta.json();
+      if (!resposta.ok) {
 
-    if (
-      !resposta.ok
-    ) {
-      console.error(
-        "Mercado Pago recusou Order:",
-        dados
+        await marcarIndefinido();
+
+        return responder({
+          ...base,
+          success: false,
+          estado: "indefinido",
+          error: "Pagamento em verificacao. Nao pague novamente.",
+        }, 202);
+      }
+
+      const dados: unknown = await resposta.json();
+
+      const financeiro = validarOrderFinanceira(
+        dados,
+        pedidoId,
+        valorOficial / 100,
+        undefined,
+        referencia
       );
 
-      await supabaseAdmin
-        .from(
-          "pedidos"
-        )
-        .update({
-          status:
-            "pagamento_recusado",
-
-          mercado_pago_status:
-            "failed",
-
-          mercado_pago_status_detail:
-            dados?.message ??
-            "Erro Mercado Pago",
-        })
-        .eq(
-          "id",
-          pedido.id
-        );
-
-      return NextResponse.json(
+      const {
+        error: erroFinalizacao,
+      } = await admin.rpc(
+        "finalizar_cobranca_segura",
         {
-          error:
-            dados?.message ||
-            "Não foi possível processar o cartão.",
-
-          pedidoId:
-            pedido.id,
-        },
-        {
-          status:
-            resposta.status,
+          p_tentativa_id: tentativaId,
+          p_estado: financeiro.estado,
+          p_order_id: financeiro.orderId,
+          p_status: financeiro.status,
+          p_status_detail: financeiro.statusDetail,
         }
       );
+
+      if (erroFinalizacao) {
+        return responder({
+          ...base,
+          success: false,
+          estado: "indefinido",
+          error: "Pagamento em verificacao. Nao pague novamente.",
+        }, 202);
+      }
+
+      const aprovado =
+        financeiro.estado === "aprovado";
+
+      const recusado =
+        financeiro.estado === "recusado";
+
+      return responder({
+        ...base,
+        success: aprovado,
+        estado: financeiro.estado,
+        orderId: financeiro.orderId,
+        status: financeiro.status,
+        statusDetail: financeiro.statusDetail,
+      }, aprovado ? 200 : recusado ? 422 : 202);
+
+    } catch {
+
+      try {
+        await marcarIndefinido();
+      } catch {
+        // A tentativa permanece disponivel para reconciliacao.
+      }
+
+      return responder({
+        ...base,
+        success: false,
+        estado: "indefinido",
+        error: "Pagamento em verificacao. Nao pague novamente.",
+      }, 202);
     }
 
-    const pagamento =
-      dados
-        ?.transactions
-        ?.payments
-        ?.[0];
+  } catch {
 
-    const status =
-      pagamento?.status ??
-      dados?.status ??
-      null;
-
-    const statusDetail =
-      pagamento
-        ?.status_detail ??
-      dados
-        ?.status_detail ??
-      null;
-
-    const orderId =
-      dados?.id ??
-      null;
-
-    /*
-     * ======================================
-     * ATUALIZAR PEDIDO
-     * ======================================
-     */
-
-    const aprovado =
-      status ===
-        "processed";
-
-    await supabaseAdmin
-      .from(
-        "pedidos"
-      )
-      .update({
-        mercado_pago_order_id:
-          orderId,
-
-        mercado_pago_status:
-          status,
-
-        mercado_pago_status_detail:
-          statusDetail,
-
-        status:
-          aprovado
-            ? "novo"
-            : "aguardando_pagamento",
-
-        pago_em:
-          aprovado
-            ? new Date()
-                .toISOString()
-            : null,
-      })
-      .eq(
-        "id",
-        pedido.id
-      );
-
-    return NextResponse.json(
-      {
-        success:
-          aprovado,
-
-        pedidoId:
-          Number(
-            pedido.id
-          ),
-
-        orderId,
-
-        status,
-
-        statusDetail,
-
-        total,
-      },
-      {
-        status: 200,
-      }
-    );
-  } catch (
-    error
-  ) {
-    console.error(
-      "Erro ao processar pagamento:",
-      error
-    );
-
-    return NextResponse.json(
-      {
-        error:
-          "Não foi possível processar o pagamento.",
-      },
-      {
-        status: 500,
-      }
-    );
+    return responder({
+      success: false,
+      error: "Nao foi possivel concluir a solicitacao.",
+    }, 500);
   }
 }

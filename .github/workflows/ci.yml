@@ -1,0 +1,81 @@
+name: Lojas AI - Continuous Integration
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Code Quality and Security
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+      NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon"
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable"
+      SUPABASE_SERVICE_ROLE_KEY: "ci-placeholder-service-role"
+
+      ASAAS_API_URL: "http://127.0.0.1:9999"
+      ASAAS_API_KEY: "ci-placeholder"
+
+      MERCADO_PAGO_CARTAO_HABILITADO: "false"
+      MERCADO_PAGO_CARTAO_PRODUCAO: "false"
+      MERCADO_PAGO_WEBHOOK_PRODUCAO: "false"
+      MERCADO_PAGO_RECONCILIACAO_HABILITADA: "false"
+      MERCADO_PAGO_RECONCILIACAO_PRODUCAO: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "26.13.1"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: ESLint
+        run: npx eslint .
+
+      - name: TypeScript
+        run: npx tsc --noEmit
+
+      - name: Financial automated tests
+        run: npm run test:financeiro
+
+      - name: Security audit
+        run: npm audit --audit-level=moderate
+
+      - name: Production build
+        run: npm run build
+
+      - name: Validation summary
+        if: success()
+        run: |
+          echo "## Lojas AI - CI" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Validation | Result |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Dependencies | Passed |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| ESLint | Passed |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| TypeScript | Passed |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Financial tests | Passed |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Security audit (moderate+) | Passed |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Production build | Passed |" >> "$GITHUB_STEP_SUMMARY"

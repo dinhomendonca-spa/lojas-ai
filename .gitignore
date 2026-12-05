@@ -39,3 +39,11 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Exportacoes privadas do banco de dados
+/supabase/schema_producao.sql
+/supabase/schema_private.sql
+
+# Artefatos locais desnecessarios
+/cardapio-ai/
+/git

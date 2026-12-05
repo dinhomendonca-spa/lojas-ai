@@ -1,7 +1,8 @@
-﻿"use client";
+"use client";
 
 import {
   Suspense,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -298,7 +299,7 @@ function AssinarConteudo() {
     setAtivandoTeste,
   ] = useState(false);
 
-  const verificarStatus =
+  const verificarStatus = useCallback(
     async (
       mostrarCarregamento = false
     ) => {
@@ -409,7 +410,9 @@ function AssinarConteudo() {
           );
         }
       }
-    };
+    },
+    [user, router, desejaContratar]
+  );
 
   useEffect(() => {
     if (carregandoAuth) {
@@ -456,6 +459,7 @@ function AssinarConteudo() {
     router,
     planoDaUrl,
     desejaContratar,
+    verificarStatus,
   ]);
 
   useEffect(() => {
@@ -482,6 +486,7 @@ function AssinarConteudo() {
   }, [
     user,
     pagamento,
+    verificarStatus,
   ]);
 
   const contratarPlano =

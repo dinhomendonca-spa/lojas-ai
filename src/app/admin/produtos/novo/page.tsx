@@ -33,6 +33,7 @@ import {
 
 import { useStore } from "@/context/StoreContext";
 import { supabase } from "@/lib/supabase";
+import { gerarCaminhoImagem, STORAGE_BUCKET } from "@/lib/storage";
 
 const CATEGORIAS_SUGERIDAS = [
   "Destaques",
@@ -136,12 +137,10 @@ export default function NovoProdutoPage() {
     }
 
     if (
-      !imagem.type.startsWith(
-        "image/"
-      )
+      !["image/jpeg", "image/png", "image/webp"].includes(imagem.type)
     ) {
       alert(
-        "Selecione um arquivo de imagem."
+        "Selecione uma imagem JPEG, PNG ou WebP."
       );
 
       event.target.value = "";
@@ -319,6 +318,10 @@ export default function NovoProdutoPage() {
             }
           );
 
+        if (blob.type !== "image/webp" || blob.size > 5 * 1024 * 1024) {
+          throw new Error("Não foi possível gerar uma imagem WebP de até 5 MB.");
+        }
+
         const nomeLimpo =
           arquivoOriginal.name
             .replace(
@@ -354,18 +357,19 @@ export default function NovoProdutoPage() {
         );
       }
 
-      const imagemOtimizada =
-        await otimizarImagem(
-          arquivo
-        );
+      const nomeArquivo = gerarCaminhoImagem(
+        loja?.id,
+        "produtos",
+        "webp"
+      );
 
-      const nomeArquivo =
-        `lojas/${loja?.id ?? "sem-loja"}/produtos/${Date.now()}-${crypto.randomUUID()}.webp`;
+      const imagemOtimizada =
+        await otimizarImagem(arquivo);
 
       const { error } =
         await supabase.storage
           .from(
-            "product-images"
+            STORAGE_BUCKET
           )
           .upload(
             nomeArquivo,
@@ -386,7 +390,7 @@ export default function NovoProdutoPage() {
       const { data } =
         supabase.storage
           .from(
-            "product-images"
+            STORAGE_BUCKET
           )
           .getPublicUrl(
             nomeArquivo

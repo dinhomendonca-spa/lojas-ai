@@ -15,41 +15,10 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 
-import { supabase } from "@/lib/supabase";
+import { useAcompanhamento, type StatusPedido } from "@/lib/pedidos/useAcompanhamento";
 import { useStore } from "@/context/StoreContext";
-
-type StatusPedido =
-  | "novo"
-  | "em_preparo"
-  | "saiu_para_entrega"
-  | "concluido"
-  | "cancelado";
-
-type ItemPedido = {
-  id: number;
-  nome: string;
-  preco: number;
-  quantidade: number;
-  subtotal: number;
-};
-
-type Pedido = {
-  id: number;
-  status: StatusPedido;
-  tipo_entrega: "entrega" | "retirada";
-  forma_pagamento: string;
-  subtotal: number;
-  taxa_entrega: number;
-  total: number;
-  rua: string;
-  numero: string;
-  bairro: string;
-  complemento: string;
-  criado_em: string;
-  pedido_itens: ItemPedido[];
-};
 
 const etapas = [
   {
@@ -81,102 +50,20 @@ const etapas = [
 export default function AcompanharPedidoPage() {
   const params = useParams();
 
-  const { loja } = useStore();
-
   const pedidoId = Number(params.id);
 
-  const [pedido, setPedido] =
-    useState<Pedido | null>(null);
+  return <PedidoConteudo key={pedidoId} pedidoId={pedidoId} />;
+}
 
-  const [carregando, setCarregando] =
-    useState(true);
-
-  const [conectado, setConectado] =
-    useState(false);
+function PedidoConteudo({ pedidoId }: { pedidoId: number }) {
+  const { loja } = useStore();
+  const { pedido, carregando, conectado, mensagem } = useAcompanhamento(pedidoId);
 
   const formatarPreco = (valor: number) =>
     Number(valor).toLocaleString("pt-BR", {
       style: "currency",
       currency: "BRL",
     });
-
-  const carregarPedido = useCallback(async () => {
-    if (!pedidoId || Number.isNaN(pedidoId)) {
-      setCarregando(false);
-      return;
-    }
-
-    try {
-      const { data, error } = await supabase
-        .from("pedidos")
-        .select(`
-          *,
-          pedido_itens (
-            id,
-            nome,
-            preco,
-            quantidade,
-            subtotal
-          )
-        `)
-        .eq("id", pedidoId)
-        .single();
-
-      if (error) {
-        throw error;
-      }
-
-      setPedido(data as Pedido);
-    } catch (error) {
-      console.error(
-        "Erro ao carregar pedido:",
-        error
-      );
-    } finally {
-      setCarregando(false);
-    }
-  }, [pedidoId]);
-
-  useEffect(() => {
-    carregarPedido();
-  }, [carregarPedido]);
-
-  useEffect(() => {
-    if (!pedidoId || Number.isNaN(pedidoId)) {
-      return;
-    }
-
-    const canal = supabase
-      .channel(`cliente-pedido-${pedidoId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "pedidos",
-          filter: `id=eq.${pedidoId}`,
-        },
-        async () => {
-          await carregarPedido();
-
-          if ("vibrate" in navigator) {
-            navigator.vibrate([150, 80, 150]);
-          }
-        }
-      )
-      .subscribe((status) => {
-        setConectado(
-          status === "SUBSCRIBED"
-        );
-      });
-
-    return () => {
-      supabase.removeChannel(canal);
-    };
-  }, [
-    pedidoId,
-    carregarPedido,
-  ]);
 
   const indiceAtual = useMemo(() => {
     if (!pedido) return -1;
@@ -199,8 +86,14 @@ export default function AcompanharPedidoPage() {
       };
     }
 
-    return (
-      etapas.find(
+    if (pedido.status === "aguardando_pagamento") {
+          return { titulo: "Aguardando pagamento", descricao: "Aguardando confirmação do pagamento.", icone: Clock3 };
+        }
+        if (pedido.status === "pagamento_recusado") {
+          return { titulo: "Pagamento recusado", descricao: "O pagamento não foi aprovado.", icone: XCircle };
+        }
+        return (
+          etapas.find(
         (etapa) =>
           etapa.status === pedido.status
       ) ?? etapas[0]
@@ -224,16 +117,16 @@ export default function AcompanharPedidoPage() {
         <div className="w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-sm">
           <ShoppingBag
             size={34}
-            className="mx-auto text-zinc-300"
+            className="mx-auto !text-zinc-300"
           />
 
           <h1 className="mt-4 text-xl font-extrabold">
-            Pedido não encontrado
+            {mensagem}
           </h1>
 
           <Link
-            href="/menu"
-            className="mt-5 flex h-14 items-center justify-center rounded-2xl bg-zinc-950 font-bold text-white"
+            href="/"
+            className="mt-5 flex h-14 items-center justify-center rounded-2xl bg-zinc-950 font-bold !text-white"
           >
             Voltar à loja
           </Link>
@@ -247,7 +140,7 @@ export default function AcompanharPedidoPage() {
       <header className="border-b border-zinc-200 bg-white">
         <div className="mx-auto max-w-md px-4 py-4">
           <p className="text-xs text-zinc-500">
-            {loja?.nome || "Sua loja"}
+            {loja?.id === pedido.loja_id ? loja.nome : "Sua loja"}
           </p>
 
           <div className="mt-1 flex items-center justify-between gap-3">
@@ -265,8 +158,8 @@ export default function AcompanharPedidoPage() {
               />
 
               {conectado
-                ? "Atualização ao vivo"
-                : "Conectando..."}
+                ? "Atualização automática"
+                : "Reconectando..."}
             </div>
           </div>
         </div>
@@ -278,7 +171,7 @@ export default function AcompanharPedidoPage() {
           className={`rounded-3xl p-5 shadow-sm ${
             pedido.status === "cancelado"
               ? "bg-red-50"
-              : "bg-zinc-950 text-white"
+              : "bg-zinc-950 !text-white"
           }`}
         >
           {statusAtual && (
@@ -316,7 +209,7 @@ export default function AcompanharPedidoPage() {
                     pedido.status ===
                     "cancelado"
                       ? "text-red-700"
-                      : "text-zinc-300"
+                      : "!text-zinc-300"
                   }`}
                 >
                   {statusAtual.descricao}
@@ -366,7 +259,7 @@ export default function AcompanharPedidoPage() {
                       <div
                         className={`relative z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
                           concluida
-                            ? "bg-zinc-950 text-white"
+                            ? "bg-zinc-950 !text-white"
                             : "bg-zinc-100 text-zinc-400"
                         }`}
                       >
@@ -517,22 +410,14 @@ export default function AcompanharPedidoPage() {
                   Entrega
                 </h2>
 
-                <p className="mt-1 text-xs leading-5 text-zinc-500">
-                  {pedido.rua},{" "}
-                  {pedido.numero}
-                  <br />
-                  {pedido.bairro}
-                  {pedido.complemento
-                    ? ` • ${pedido.complemento}`
-                    : ""}
-                </p>
+                <p className="mt-1 text-xs leading-5 text-zinc-500">Entrega no endereço informado no checkout.</p>
               </div>
             </div>
           </section>
         )}
 
         <Link
-          href="/menu"
+          href={pedido && loja && loja.id === pedido.loja_id ? `/loja/${encodeURIComponent(loja.slug)}` : "/"}
           className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-white text-sm font-bold shadow-sm"
         >
           <Home size={17} />
