@@ -7,6 +7,8 @@ import {
   useContext,
   useEffect,
   useState,
+  useRef,
+  useSyncExternalStore,
 } from "react";
 
 import {
@@ -129,10 +131,7 @@ const CHAVE_LOJA_PUBLICA =
   "lojas_ai_loja_publica";
 
 function converterLoja(
-  data: Record<
-    string,
-    any
-  >
+  data: Record<string, unknown>
 ): Loja {
   const temasAdminValidos: TemaLoja[] = [
     "azul-escuro",
@@ -202,60 +201,46 @@ function converterLoja(
       ),
 
     nome:
-      data.nome ??
-      "",
+      (typeof data.nome === "string" ? data.nome : ""),
 
     descricao:
-      data.descricao ??
-      "",
+      (typeof data.descricao === "string" ? data.descricao : ""),
 
     whatsapp:
-      data.whatsapp ??
-      "",
+      (typeof data.whatsapp === "string" ? data.whatsapp : ""),
 
     chave_pix:
-      data.chave_pix ??
-      "",
+      (typeof data.chave_pix === "string" ? data.chave_pix : ""),
 
     aceita_pix:
-      data.aceita_pix ??
-      true,
+      (typeof data.aceita_pix === "boolean" ? data.aceita_pix : true),
 
     aceita_cartao:
-      data.aceita_cartao ??
-      false,
+      (typeof data.aceita_cartao === "boolean" ? data.aceita_cartao : false),
 
     mercado_pago_conectado:
-      data.mercado_pago_conectado ??
-      false,
+      (typeof data.mercado_pago_conectado === "boolean" ? data.mercado_pago_conectado : false),
 
     cidade:
-      data.cidade ??
-      "",
+      (typeof data.cidade === "string" ? data.cidade : ""),
 
     estado:
-      data.estado ??
-      "",
+      (typeof data.estado === "string" ? data.estado : ""),
 
     logo:
-      data.logo ??
-      "",
+      (typeof data.logo === "string" ? data.logo : ""),
 
     banner:
-      data.banner ??
-      "",
+      (typeof data.banner === "string" ? data.banner : ""),
 
     ativo:
-      data.ativo ??
-      true,
+      (typeof data.ativo === "boolean" ? data.ativo : true),
 
     configuracao_concluida:
-      data.configuracao_concluida ??
-      false,
+      (typeof data.configuracao_concluida === "boolean" ? data.configuracao_concluida : false),
 
     bloqueada_por_assinatura:
-      data.bloqueada_por_assinatura ??
-      true,
+      (typeof data.bloqueada_por_assinatura === "boolean" ? data.bloqueada_por_assinatura : true),
 
     taxa_entrega:
       Number(
@@ -264,28 +249,22 @@ function converterLoja(
       ),
 
     taxa_entrega_a_combinar:
-      data.taxa_entrega_a_combinar ??
-      false,
+      (typeof data.taxa_entrega_a_combinar === "boolean" ? data.taxa_entrega_a_combinar : false),
 
     retirada_permitida:
-      data.retirada_permitida ??
-      true,
+      (typeof data.retirada_permitida === "boolean" ? data.retirada_permitida : true),
 
     endereco:
-      data.endereco ??
-      "",
+      (typeof data.endereco === "string" ? data.endereco : ""),
 
     numero:
-      data.numero ??
-      "",
+      (typeof data.numero === "string" ? data.numero : ""),
 
     bairro:
-      data.bairro ??
-      "",
+      (typeof data.bairro === "string" ? data.bairro : ""),
 
     cep:
-      data.cep ??
-      "",
+      (typeof data.cep === "string" ? data.cep : ""),
 
     latitude:
       data.latitude ==
@@ -304,36 +283,28 @@ function converterLoja(
           ),
 
     google_maps_url:
-      data.google_maps_url ??
-      "",
+      (typeof data.google_maps_url === "string" ? data.google_maps_url : ""),
 
     slug:
-      data.slug ??
-      "",
+      (typeof data.slug === "string" ? data.slug : ""),
 
     dono_id:
-      data.dono_id ??
-      null,
+      (typeof data.dono_id === "string" ? data.dono_id : null),
 
     aberto_manual:
-      data.aberto_manual ??
-      true,
+      (typeof data.aberto_manual === "boolean" ? data.aberto_manual : true),
 
     usar_horario:
-      data.usar_horario ??
-      false,
+      (typeof data.usar_horario === "boolean" ? data.usar_horario : false),
 
     horario_abertura:
-      data.horario_abertura ??
-      null,
+      (typeof data.horario_abertura === "string" ? data.horario_abertura : null),
 
     horario_fechamento:
-      data.horario_fechamento ??
-      null,
+      (typeof data.horario_fechamento === "string" ? data.horario_fechamento : null),
 
     mensagem_fora_horario:
-      data.mensagem_fora_horario ??
-      "",
+      (typeof data.mensagem_fora_horario === "string" ? data.mensagem_fora_horario : ""),
 
     pedido_minimo:
       Number(
@@ -342,8 +313,7 @@ function converterLoja(
       ),
 
     entrega_ativa:
-      data.entrega_ativa ??
-      true,
+      (typeof data.entrega_ativa === "boolean" ? data.entrega_ativa : true),
 
     tempo_entrega_min:
       Number(
@@ -390,461 +360,216 @@ function extrairSlug(
   );
 }
 
-export function StoreProvider({
-  children,
-}: {
-  children: ReactNode;
-}) {
-  const pathname =
-    usePathname();
+const EVENTO_SLUG = "lojas-ai-slug-alterado";
 
-  const {
-    user,
-    carregandoAuth,
-  } = useAuth();
+function lerSlugPersistido(): string | null {
+  try {
+    return window.localStorage.getItem(CHAVE_LOJA_PUBLICA);
+  } catch {
+    return null;
+  }
+}
 
-  const slugDaUrl =
-    extrairSlug(
-      pathname
-    );
+function inscreverSlug(notificar: () => void) {
+  window.addEventListener("storage", notificar);
+  window.addEventListener(EVENTO_SLUG, notificar);
+  return () => {
+    window.removeEventListener("storage", notificar);
+    window.removeEventListener(EVENTO_SLUG, notificar);
+  };
+}
 
-  const [
-    loja,
-    setLoja,
-  ] =
-    useState<
-      Loja | null
-    >(null);
-
-  const [
-    perfil,
-    setPerfil,
-  ] =
-    useState<
-      Perfil | null
-    >(null);
-
-  const [
-    carregando,
-    setCarregando,
-  ] =
-    useState(true);
-
-  const [
-    erroLoja,
-    setErroLoja,
-  ] =
-    useState<
-      string | null
-    >(null);
-
-  const [
-    slugPersistido,
-    setSlugPersistido,
-  ] =
-    useState<
-      string | null
-    >(null);
-
-  useEffect(() => {
-    try {
-      const slug =
-        window.localStorage.getItem(
-          CHAVE_LOJA_PUBLICA
-        );
-
-      if (slug) {
-        setSlugPersistido(
-          slug
-        );
-      }
-    } catch (error) {
-      console.error(
-        "Erro ao ler loja persistida:",
-        error
-      );
+function persistirSlug(slug: string) {
+  try {
+    if (lerSlugPersistido() !== slug) {
+      window.localStorage.setItem(CHAVE_LOJA_PUBLICA, slug);
+      window.dispatchEvent(new Event(EVENTO_SLUG));
     }
-  }, []);
+  } catch {
+    // O armazenamento local é opcional.
+  }
+}
 
-  useEffect(() => {
-    if (!slugDaUrl) {
-      return;
-    }
+function slugNoServidor(): string | null {
+  return null;
+}
 
-    try {
-      window.localStorage.setItem(
-        CHAVE_LOJA_PUBLICA,
-        slugDaUrl
-      );
+type ResultadoLoja = {
+  loja: Loja | null;
+  perfil: Perfil | null;
+  erroLoja: string | null;
+};
 
-      setSlugPersistido(
-        slugDaUrl
-      );
-    } catch (error) {
-      console.error(
-        "Erro ao salvar loja pública:",
-        error
-      );
-    }
-  }, [
-    slugDaUrl,
-  ]);
+type EstadoLoja = ResultadoLoja & {
+  chave: string;
+  carregando: boolean;
+};
 
-  const rotaDependeDaLoja =
-    pathname ===
-      "/pagamento" ||
-    pathname.startsWith(
-      "/pagamento/"
-    );
+const resultadoVazio: ResultadoLoja = {
+  loja: null,
+  perfil: null,
+  erroLoja: null,
+};
 
-  const slugPublico =
-    slugDaUrl ||
-    (
-      rotaDependeDaLoja
-        ? slugPersistido
-        : null
-    );
+async function consultarLoja(
+  admin: boolean,
+  usuarioId: string | null,
+  slug: string | null,
+  signal: AbortSignal
+): Promise<ResultadoLoja> {
+  if (admin) {
+    if (!usuarioId) return resultadoVazio;
 
-  const carregarLojaPublica =
-    useCallback(
-      async (
-        slug: string
-      ) => {
-        const {
-          data,
-          error,
-        } =
-          await supabase
-            .from("lojas")
-            .select("*")
-            .eq(
-              "slug",
-              slug
-            )
-            .eq(
-              "ativo",
-              true
-            )
-            .eq(
-              "configuracao_concluida",
-              true
-            )
-            .eq(
-              "bloqueada_por_assinatura",
-              false
-            )
-            .maybeSingle();
+    const { data, error } = await supabase
+      .from("perfis")
+      .select("id,nome,loja_id,papel,ativo")
+      .eq("id", usuarioId)
+      .abortSignal(signal)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return { ...resultadoVazio, erroLoja: "Usuário sem perfil." };
 
-        if (error) {
-          throw error;
-        }
-
-        if (!data) {
-          setLoja(null);
-
-          setErroLoja(
-            "Esta loja está temporariamente indisponível."
-          );
-
-          return;
-        }
-
-        const lojaConvertida =
-          converterLoja(
-            data
-          );
-
-        setLoja(
-          lojaConvertida
-        );
-
-        setErroLoja(null);
-
-        try {
-          window.localStorage.setItem(
-            CHAVE_LOJA_PUBLICA,
-            lojaConvertida.slug
-          );
-
-          setSlugPersistido(
-            lojaConvertida.slug
-          );
-        } catch {
-          // O armazenamento local é opcional.
-        }
-      },
-      []
-    );
-
-  const carregarLojaAdmin =
-    useCallback(
-      async () => {
-        if (!user) {
-          setPerfil(null);
-          setLoja(null);
-
-          return;
-        }
-
-        const {
-          data:
-            perfilData,
-
-          error:
-            perfilError,
-        } =
-          await supabase
-            .from("perfis")
-            .select(
-              "id,nome,loja_id,papel,ativo"
-            )
-            .eq(
-              "id",
-              user.id
-            )
-            .maybeSingle();
-
-        if (perfilError) {
-          throw perfilError;
-        }
-
-        if (!perfilData) {
-          setPerfil(null);
-          setLoja(null);
-
-          setErroLoja(
-            "Usuário sem perfil."
-          );
-
-          return;
-        }
-
-        const perfilAtual: Perfil =
-          {
-            id:
-              perfilData.id,
-
-            nome:
-              perfilData.nome ??
-              "",
-
-            loja_id:
-              perfilData.loja_id ==
-              null
-                ? null
-                : Number(
-                    perfilData.loja_id
-                  ),
-
-            papel:
-              perfilData.papel ??
-              "proprietario",
-
-            ativo:
-              perfilData.ativo ??
-              true,
-          };
-
-        setPerfil(
-          perfilAtual
-        );
-
-        if (
-          !perfilAtual.ativo
-        ) {
-          setLoja(null);
-
-          setErroLoja(
-            "Usuário desativado."
-          );
-
-          return;
-        }
-
-        if (
-          !perfilAtual.loja_id
-        ) {
-          setLoja(null);
-
-          setErroLoja(
-            "Usuário sem loja vinculada."
-          );
-
-          return;
-        }
-
-        const {
-          data:
-            lojaData,
-
-          error:
-            lojaError,
-        } =
-          await supabase
-            .from("lojas")
-            .select("*")
-            .eq(
-              "id",
-              perfilAtual.loja_id
-            )
-            .maybeSingle();
-
-        if (lojaError) {
-          throw lojaError;
-        }
-
-        if (!lojaData) {
-          setLoja(null);
-
-          setErroLoja(
-            "Loja não encontrada."
-          );
-
-          return;
-        }
-
-        setLoja(
-          converterLoja(
-            lojaData
-          )
-        );
-
-        setErroLoja(null);
-      },
-      [
-        user,
-      ]
-    );
-
-  const recarregarLoja =
-    useCallback(
-      async () => {
-        if (
-          carregandoAuth
-        ) {
-          return;
-        }
-
-        try {
-          setCarregando(true);
-          setErroLoja(null);
-
-          if (
-            pathname.startsWith(
-              "/admin"
-            )
-          ) {
-            await carregarLojaAdmin();
-
-            return;
-          }
-
-          if (slugPublico) {
-            setPerfil(null);
-
-            await carregarLojaPublica(
-              slugPublico
-            );
-
-            return;
-          }
-
-          if (
-            rotaDependeDaLoja
-          ) {
-            return;
-          }
-
-          setLoja(null);
-          setPerfil(null);
-        } catch (error) {
-          console.error(
-            "Erro ao carregar loja:",
-            error
-          );
-
-          setLoja(null);
-
-          setErroLoja(
-            "Não foi possível carregar os dados da loja."
-          );
-        } finally {
-          setCarregando(false);
-        }
-      },
-      [
-        carregandoAuth,
-        pathname,
-        slugPublico,
-        rotaDependeDaLoja,
-        carregarLojaPublica,
-        carregarLojaAdmin,
-      ]
-    );
-
-  useEffect(() => {
-    recarregarLoja();
-  }, [
-    recarregarLoja,
-  ]);
-
-  const salvarLoja =
-    async (
-      dados: Partial<
-        Omit<
-          Loja,
-          "id" |
-          "bloqueada_por_assinatura"
-        >
-      >
-    ) => {
-      if (!user) {
-        throw new Error(
-          "Usuário não autenticado."
-        );
-      }
-
-      if (!loja) {
-        throw new Error(
-          "Nenhuma loja vinculada."
-        );
-      }
-
-      const {
-        data,
-        error,
-      } =
-        await supabase
-          .from("lojas")
-          .update(dados)
-          .eq(
-            "id",
-            loja.id
-          )
-          .select("*")
-          .single();
-
-      if (error) {
-        throw error;
-      }
-
-      setLoja(
-        converterLoja(data)
-      );
+    const perfil: Perfil = {
+      id: data.id,
+      nome: data.nome ?? "",
+      loja_id: data.loja_id == null ? null : Number(data.loja_id),
+      papel: data.papel ?? "proprietario",
+      ativo: data.ativo ?? true,
     };
+    if (!perfil.ativo) {
+      return { ...resultadoVazio, perfil, erroLoja: "Usuário desativado." };
+    }
+    if (!perfil.loja_id) {
+      return { ...resultadoVazio, perfil, erroLoja: "Usuário sem loja vinculada." };
+    }
+    const { data: lojaData, error: lojaError } = await supabase
+      .from("lojas")
+      .select("*")
+      .eq("id", perfil.loja_id)
+      .abortSignal(signal)
+      .maybeSingle();
+    if (lojaError) throw lojaError;
+    return {
+      perfil,
+      loja: lojaData ? converterLoja(lojaData) : null,
+      erroLoja: lojaData ? null : "Loja não encontrada.",
+    };
+  }
+
+  if (!slug) return resultadoVazio;
+  const { data, error } = await supabase
+    .from("lojas")
+    .select("*")
+    .eq("slug", slug)
+    .eq("ativo", true)
+    .eq("configuracao_concluida", true)
+    .eq("bloqueada_por_assinatura", false)
+    .abortSignal(signal)
+    .maybeSingle();
+  if (error) throw error;
+  return {
+    perfil: null,
+    loja: data ? converterLoja(data) : null,
+    erroLoja: data ? null : "Esta loja está temporariamente indisponível.",
+  };
+}
+
+export function StoreProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const { user, carregandoAuth } = useAuth();
+  const usuarioId = user?.id ?? null;
+  const admin = pathname.startsWith("/admin");
+  const slugDaUrl = extrairSlug(pathname);
+  const slugPersistido = useSyncExternalStore(
+    inscreverSlug, lerSlugPersistido, slugNoServidor
+  );
+
+  useEffect(() => {
+    if (slugDaUrl) persistirSlug(slugDaUrl);
+  }, [slugDaUrl]);
+
+  const rotaDependeDaLoja = pathname === "/pagamento" || pathname.startsWith("/pagamento/");
+  const slugPublico = slugDaUrl || (rotaDependeDaLoja ? slugPersistido : null);
+  const chave = JSON.stringify([admin, usuarioId, slugPublico, pathname]);
+  const [estado, setEstado] = useState<EstadoLoja | null>(null);
+  const consultaAtual = useRef<AbortController | null>(null);
+  const atual = estado?.chave === chave ? estado : null;
+  const loja = carregandoAuth ? null : atual?.loja ?? null;
+  const perfil = carregandoAuth ? null : atual?.perfil ?? null;
+  const erroLoja = carregandoAuth ? null : atual?.erroLoja ?? null;
+  const carregando = carregandoAuth || !atual || atual.carregando;
+
+  const iniciarConsulta = useCallback(() => {
+    consultaAtual.current?.abort();
+    const controller = new AbortController();
+    consultaAtual.current = controller;
+    return {
+      controller,
+      promessa: consultarLoja(admin, usuarioId, slugPublico, controller.signal),
+    };
+  }, [admin, usuarioId, slugPublico]);
+
+  const aplicarResultado = useCallback((resultado: ResultadoLoja, controller: AbortController) => {
+    if (controller.signal.aborted || consultaAtual.current !== controller) return;
+    setEstado({ ...resultado, chave, carregando: false });
+    if (!admin && resultado.loja?.slug) persistirSlug(resultado.loja.slug);
+  }, [admin, chave]);
+
+  const tratarErro = useCallback((error: unknown, controller: AbortController) => {
+    if (controller.signal.aborted || consultaAtual.current !== controller) return;
+    console.error("Erro ao carregar loja:", error);
+    setEstado({ ...resultadoVazio, chave, carregando: false,
+      erroLoja: "Não foi possível carregar os dados da loja." });
+  }, [chave]);
+
+  useEffect(() => {
+    if (carregandoAuth) return;
+    const { controller, promessa } = iniciarConsulta();
+    void promessa.then(
+      resultado => aplicarResultado(resultado, controller),
+      error => tratarErro(error, controller)
+    );
+    return () => {
+      consultaAtual.current?.abort();
+      consultaAtual.current = null;
+    };
+  }, [carregandoAuth, chave, iniciarConsulta, aplicarResultado, tratarErro]);
+
+  const recarregarLoja = useCallback(async () => {
+    if (carregandoAuth) return;
+    setEstado(anterior => ({
+      ...(anterior?.chave === chave ? anterior : resultadoVazio),
+      chave, carregando: true, erroLoja: null,
+    }));
+    const { controller, promessa } = iniciarConsulta();
+    try {
+      aplicarResultado(await promessa, controller);
+    } catch (error) {
+      tratarErro(error, controller);
+    }
+  }, [carregandoAuth, chave, iniciarConsulta, aplicarResultado, tratarErro]);
+
+  const salvarLoja: StoreContextType["salvarLoja"] = async (dados) => {
+    if (!user) throw new Error("Usuário não autenticado.");
+    if (!loja) throw new Error("Nenhuma loja vinculada.");
+
+    const { data, error } = await supabase
+      .from("lojas")
+      .update(dados)
+      .eq("id", loja.id)
+      .select("*")
+      .single();
+    if (error) throw error;
+    const lojaAtualizada = converterLoja(data);
+    setEstado(anterior => anterior?.chave === chave
+      ? { ...anterior, loja: lojaAtualizada }
+      : anterior);
+  };
 
   return (
-    <StoreContext.Provider
-      value={{
-        loja,
-        perfil,
-        carregando,
-        erroLoja,
-        slugPublico,
-        recarregarLoja,
-        salvarLoja,
-      }}
-    >
+    <StoreContext.Provider value={{
+      loja, perfil, carregando, erroLoja, slugPublico, recarregarLoja, salvarLoja,
+    }}>
       {children}
     </StoreContext.Provider>
   );

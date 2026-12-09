@@ -401,97 +401,67 @@ Status atual: ${
       somAtivado,
     ]);
 
-  const carregarPedidos =
-    useCallback(
-      async (
-        mostrarLoading = true
-      ) => {
-        if (!loja) {
-          setCarregando(
-            false
-          );
+  const lojaId = loja?.id;
+  const [lojaCarregada, setLojaCarregada] = useState<typeof lojaId>(undefined);
 
-          return;
-        }
+  const consultarPedidos = useCallback(async () => {
+    if (lojaId == null) return [] as Pedido[];
 
-        try {
-          if (
-            mostrarLoading
-          ) {
-            setCarregando(
-              true
-            );
+    const {
+      data,
+      error,
+    } =
+      await supabase
+        .from(
+          "pedidos"
+        )
+        .select(`
+          *,
+          pedido_itens (
+            id,
+            pedido_id,
+            produto_id,
+            nome,
+            preco,
+            quantidade,
+            subtotal
+          )
+        `)
+        .eq(
+          "loja_id",
+          lojaId
+        )
+        .order(
+          "criado_em",
+          {
+            ascending:
+              false,
           }
+        );
 
-          const {
-            data,
-            error,
-          } =
-            await supabase
-              .from(
-                "pedidos"
-              )
-              .select(`
-                *,
-                pedido_itens (
-                  id,
-                  pedido_id,
-                  produto_id,
-                  nome,
-                  preco,
-                  quantidade,
-                  subtotal
-                )
-              `)
-              .eq(
-                "loja_id",
-                loja.id
-              )
-              .order(
-                "criado_em",
-                {
-                  ascending:
-                    false,
-                }
-              );
+    if (error) {
+      throw error;
+    }
 
-          if (error) {
-            throw error;
-          }
+    return (data ?? []) as Pedido[];
+  }, [lojaId]);
 
-          setPedidos(
-            (data ??
-              []) as Pedido[]
-          );
-        } catch (
-          error
-        ) {
-          console.error(
-            "Erro ao carregar pedidos:",
-            error
-          );
+  const carregarPedidos = useCallback(async (mostrarLoading = true) => {
+    if (!loja) {
+      setCarregando(false);
+      return;
+    }
 
-          if (
-            mostrarLoading
-          ) {
-            alert(
-              "Não foi possível carregar os pedidos."
-            );
-          }
-        } finally {
-          if (
-            mostrarLoading
-          ) {
-            setCarregando(
-              false
-            );
-          }
-        }
-      },
-      [
-        loja,
-      ]
-    );
+    try {
+      if (mostrarLoading) setCarregando(true);
+      setPedidos(await consultarPedidos());
+    } catch (error) {
+      console.error("Erro ao carregar pedidos:", error);
+      if (mostrarLoading) alert("Não foi possível carregar os pedidos.");
+    } finally {
+      if (mostrarLoading) setCarregando(false);
+    }
+  }, [loja, consultarPedidos]);
 
   const carregarPedidoPorId =
     useCallback(
@@ -541,10 +511,31 @@ Status atual: ${
     );
 
   useEffect(() => {
-    carregarPedidos();
-  }, [
-    carregarPedidos,
-  ]);
+    let ativo = true;
+
+    consultarPedidos()
+      .then((dados) => {
+        if (ativo) setPedidos(dados);
+      })
+      .catch((error) => {
+        if (!ativo) return;
+        console.error("Erro ao carregar pedidos:", error);
+        setPedidos([]);
+        alert("Não foi possível carregar os pedidos.");
+      })
+      .finally(() => {
+        if (ativo) {
+          setLojaCarregada(lojaId);
+          setCarregando(false);
+        }
+      });
+
+    return () => {
+      ativo = false;
+    };
+  }, [consultarPedidos, lojaId]);
+
+  const carregandoPedidos = carregando || lojaCarregada !== lojaId;
 
   /*
    * REALTIME
@@ -1006,7 +997,7 @@ Status atual: ${
             <RefreshCw
               size={18}
               className={
-                carregando
+                carregandoPedidos
                   ? "animate-spin"
                   : ""
               }
@@ -1158,7 +1149,7 @@ Status atual: ${
 
         {/* CARREGANDO */}
 
-        {carregando ? (
+        {carregandoPedidos ? (
           <section className="rounded-[30px] border border-sky-300/15 bg-white/[0.055] p-10 text-center shadow-2xl backdrop-blur-2xl">
 
             <RefreshCw

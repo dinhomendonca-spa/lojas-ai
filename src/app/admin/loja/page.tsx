@@ -40,6 +40,17 @@ import {
   validarChavePix,
 } from "@/lib/validarChavePix";
 
+import {
+  STORAGE_BUCKET,
+  gerarCaminhoImagem,
+} from "@/lib/storage";
+
+const EXTENSAO_POR_TIPO: Readonly<Record<string, string>> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
+
 const TAMANHO_MAXIMO =
   5 * 1024 * 1024;
 
@@ -152,40 +163,34 @@ export default function LojaPage() {
     setSalvo,
   ] = useState(false);
 
-  useEffect(() => {
-    if (!loja) {
-      return;
+  const dadosLoja = loja
+    ? JSON.stringify([
+        loja.id,
+        loja.nome,
+        loja.descricao,
+        loja.whatsapp,
+        loja.chave_pix,
+        loja.cidade,
+        loja.estado,
+      ])
+    : null;
+
+  const [dadosAnteriores, setDadosAnteriores] =
+    useState<string | null>(null);
+
+  // Sincroniza o formulário apenas quando os dados de origem mudam.
+  if (dadosLoja !== dadosAnteriores) {
+    setDadosAnteriores(dadosLoja);
+
+    if (loja) {
+      setNome(loja.nome === "Minha loja" ? "" : loja.nome);
+      setDescricao(loja.descricao);
+      setWhatsapp(loja.whatsapp);
+      setChavePix(loja.chave_pix);
+      setCidade(loja.cidade);
+      setEstado(loja.estado);
     }
-
-    setNome(
-      loja.nome ===
-        "Minha loja"
-        ? ""
-        : loja.nome
-    );
-
-    setDescricao(
-      loja.descricao
-    );
-
-    setWhatsapp(
-      loja.whatsapp
-    );
-
-    setChavePix(
-      loja.chave_pix
-    );
-
-    setCidade(
-      loja.cidade
-    );
-
-    setEstado(
-      loja.estado
-    );
-  }, [
-    loja,
-  ]);
+  }
 
   useEffect(() => {
     return () => {
@@ -221,15 +226,8 @@ export default function LojaPage() {
   const validarImagem = (
     arquivo: File
   ) => {
-    if (
-      !arquivo.type.startsWith(
-        "image/"
-      )
-    ) {
-      alert(
-        "Selecione um arquivo de imagem."
-      );
-
+    if (!Object.prototype.hasOwnProperty.call(EXTENSAO_POR_TIPO, arquivo.type)) {
+      alert("Selecione uma imagem JPG, PNG ou WebP.");
       return false;
     }
 
@@ -322,24 +320,24 @@ export default function LojaPage() {
   const uploadImagem =
     async (
       arquivo: File,
-      prefixo: string
+      categoria: "logo" | "banner"
     ) => {
-      const extensao =
-        arquivo.name
-          .split(".")
-          .pop()
-          ?.toLowerCase() ||
-        "jpg";
+      if (!validarImagem(arquivo)) {
+        throw new Error("Imagem inválida.");
+      }
 
-      const nomeArquivo =
-        `lojas/${loja?.id}/${prefixo}-${Date.now()}-${crypto.randomUUID()}.${extensao}`;
+      const nomeArquivo = gerarCaminhoImagem(
+        loja?.id,
+        categoria,
+        EXTENSAO_POR_TIPO[arquivo.type]
+      );
 
       const {
         error,
       } =
         await supabase.storage
           .from(
-            "product-images"
+            STORAGE_BUCKET
           )
           .upload(
             nomeArquivo,
@@ -350,6 +348,7 @@ export default function LojaPage() {
 
               upsert:
                 false,
+              contentType: arquivo.type,
             }
           );
 
@@ -362,7 +361,7 @@ export default function LojaPage() {
       } =
         supabase.storage
           .from(
-            "product-images"
+            STORAGE_BUCKET
           )
           .getPublicUrl(
             nomeArquivo

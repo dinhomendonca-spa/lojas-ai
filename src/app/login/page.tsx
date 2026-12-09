@@ -4,7 +4,6 @@ import {
   Suspense,
   type FormEvent,
   useEffect,
-  useRef,
   useState,
 } from "react";
 
@@ -92,9 +91,6 @@ function LoginConteudo() {
       "senha"
     ) === "alterada";
 
-  const verificacaoIniciada =
-    useRef(false);
-
   const [
     email,
     setEmail,
@@ -115,15 +111,13 @@ function LoginConteudo() {
     setEntrando,
   ] = useState(false);
 
-  const [
-    verificandoAcesso,
-    setVerificandoAcesso,
-  ] = useState(false);
+  const [tentativaLogin, setTentativaLogin] = useState(0);
 
-  const [
-    loginRealizado,
-    setLoginRealizado,
-  ] = useState(false);
+  const [falhaVerificacao, setFalhaVerificacao] = useState<{
+    token: string;
+    plano: PlanoCadastro;
+    tentativa: number;
+  } | null>(null);
 
   const [
     erro,
@@ -132,126 +126,84 @@ function LoginConteudo() {
     null
   );
 
-  useEffect(() => {
-    if (retornoConfirmacao) {
-      verificacaoIniciada.current =
-        false;
+  const token = session?.access_token;
 
-      setVerificandoAcesso(false);
-      setEntrando(false);
-      setErro(null);
-    }
-  }, [retornoConfirmacao]);
+  const podeVerificar =
+    !carregandoAuth &&
+    Boolean(user && token) &&
+    !entrando &&
+    (!retornoConfirmacao || tentativaLogin > 0);
+
+  const falhaAtual =
+    falhaVerificacao !== null &&
+    falhaVerificacao.token === token &&
+    falhaVerificacao.plano === plano &&
+    falhaVerificacao.tentativa === tentativaLogin;
+
+  const verificandoAcesso = podeVerificar && !falhaAtual;
 
   useEffect(() => {
-    if (
-      retornoConfirmacao &&
-      !loginRealizado
-    ) {
+    if (!podeVerificar || !token) {
       return;
     }
 
-    if (
-      carregandoAuth ||
-      !user ||
-      !session?.access_token ||
-      verificacaoIniciada.current
-    ) {
-      return;
-    }
+    const controller = new AbortController();
 
-    verificacaoIniciada.current =
-      true;
+    const verificarDestino = async () => {
+      try {
+        const resposta = await fetch("/api/assinatura/status", {
+          method: "GET",
+          headers: {
+            authorization: `Bearer ${token}`,
+          },
+          cache: "no-store",
+          signal: controller.signal,
+        });
 
-    let cancelado = false;
+        const resultado = (await resposta.json()) as RespostaStatus;
 
-    const verificarDestino =
-      async () => {
-        setVerificandoAcesso(
-          true
-        );
-
-        setErro(null);
-
-        try {
-          const resposta =
-            await fetch(
-              "/api/assinatura/status",
-              {
-                method: "GET",
-
-                headers: {
-                  authorization:
-                    `Bearer ${session.access_token}`,
-                },
-
-                cache:
-                  "no-store",
-              }
-            );
-
-          const resultado =
-            (await resposta.json()) as
-              RespostaStatus;
-
-          if (!resposta.ok) {
-            throw new Error(
-              resultado.erro ||
-                "Não foi possível verificar sua assinatura."
-            );
-          }
-
-          if (cancelado) {
-            return;
-          }
-
-          if (resultado.ativo) {
-            router.replace(
-              "/admin"
-            );
-
-            return;
-          }
-
-          router.replace(
-            `/assinar?plano=${plano}`
-          );
-        } catch (error) {
-          if (cancelado) {
-            return;
-          }
-
-          verificacaoIniciada.current =
-            false;
-
-          setVerificandoAcesso(
-            false
-          );
-
-          setEntrando(false);
-
-          setErro(
-            error instanceof Error
-              ? error.message
-              : "Não foi possível verificar seu acesso."
+        if (!resposta.ok) {
+          throw new Error(
+            resultado.erro ||
+              "Não foi possível verificar sua assinatura."
           );
         }
-      };
 
-    verificarDestino();
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        if (resultado.ativo) {
+          router.replace("/admin");
+          return;
+        }
+
+        router.replace(`/assinar?plano=${plano}`);
+      } catch (error) {
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        setFalhaVerificacao({
+          token,
+          plano,
+          tentativa: tentativaLogin,
+        });
+
+        setErro(
+          error instanceof Error
+            ? error.message
+            : "Não foi possível verificar seu acesso."
+        );
+      }
+    };
+
+    void verificarDestino();
 
     return () => {
-      cancelado = true;
+      controller.abort();
     };
-  }, [
-    user,
-    session?.access_token,
-    carregandoAuth,
-    router,
-    plano,
-    retornoConfirmacao,
-    loginRealizado,
-  ]);
+  }, [podeVerificar, token, router, plano, tentativaLogin]);
 
   const fazerLogin = async (
     event:
@@ -285,15 +237,15 @@ function LoginConteudo() {
     try {
       setEntrando(true);
 
-      verificacaoIniciada.current =
-        false;
+      setFalhaVerificacao(null);
 
       await entrar(
         emailNormalizado,
         senha
       );
 
-      setLoginRealizado(true);
+      setTentativaLogin((atual) => atual + 1);
+      setEntrando(false);
     } catch (error) {
       console.error(
         "Erro ao entrar:",
@@ -342,7 +294,6 @@ function LoginConteudo() {
       }
 
       setEntrando(false);
-      setLoginRealizado(false);
     }
   };
 
@@ -705,6 +656,13 @@ function LoginConteudo() {
   );
 }
 
+function LoginComConfirmacao() {
+  const searchParams = useSearchParams();
+  const confirmado = searchParams.get("confirmado") === "1";
+
+  return <LoginConteudo key={confirmado ? "confirmado" : "login"} />;
+}
+
 export default function LoginPage() {
   return (
     <Suspense
@@ -723,7 +681,7 @@ export default function LoginPage() {
         </main>
       }
     >
-      <LoginConteudo />
+      <LoginComConfirmacao />
     </Suspense>
   );
 }

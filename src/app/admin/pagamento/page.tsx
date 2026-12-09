@@ -17,7 +17,6 @@ import {
 import Link from "next/link";
 
 import {
-  useEffect,
   useState,
 } from "react";
 
@@ -132,28 +131,28 @@ export default function PagamentoAdminPage() {
    * ==========================================
    */
 
-  useEffect(() => {
-    if (!loja) {
-      return;
+  const configuracaoAtual = loja
+    ? JSON.stringify([
+        loja.id,
+        loja.chave_pix || "",
+        loja.aceita_pix ?? true,
+        loja.aceita_cartao ?? false,
+        mercadoPagoConectado,
+      ])
+    : null;
+
+  const [configuracaoAnterior, setConfiguracaoAnterior] =
+    useState<string | null>(null);
+
+  if (configuracaoAtual !== configuracaoAnterior) {
+    setConfiguracaoAnterior(configuracaoAtual);
+
+    if (loja) {
+      setChavePix(loja.chave_pix || "");
+      setAceitaPix(loja.aceita_pix ?? true);
+      setAceitaCartao(loja.aceita_cartao ?? false);
     }
-
-    setChavePix(
-      loja.chave_pix ||
-        ""
-    );
-
-    setAceitaPix(
-      loja.aceita_pix ??
-        true
-    );
-
-    setAceitaCartao(
-      loja.aceita_cartao ??
-        false
-    );
-  }, [
-    loja,
-  ]);
+  }
 
   /*
    * ==========================================
@@ -339,8 +338,13 @@ export default function PagamentoAdminPage() {
         true
       );
 
-      window.location.href =
-        `/api/mercadopago/conectar?loja_id=${loja.id}`;
+      // O fluxo OAuth precisa de uma navegacao completa do navegador.
+      const url = new URL(
+        "/api/mercadopago/conectar",
+        window.location.origin
+      );
+      url.searchParams.set("loja_id", String(loja.id));
+      window.location.assign(url.href);
     };
 
   /*

@@ -26,6 +26,8 @@ import {
   AjusteImagem,
 } from "@/context/ProductContext";
 import { supabase } from "@/lib/supabase";
+import { useStore } from "@/context/StoreContext";
+import { gerarCaminhoImagem, STORAGE_BUCKET } from "@/lib/storage";
 
 type Produto = {
   id: number;
@@ -70,6 +72,8 @@ export default function EditarProdutoPage() {
   const params = useParams();
   const router = useRouter();
   const id = Number(params.id);
+  const { loja, carregando: carregandoLoja } = useStore();
+  const lojaId = loja?.id;
 
   const inputImagemRef =
     useRef<HTMLInputElement>(null);
@@ -145,13 +149,15 @@ export default function EditarProdutoPage() {
   ] = useState(false);
 
   useEffect(() => {
+    if (carregandoLoja) return;
     let cancelado = false;
 
     const carregarProduto =
       async () => {
         if (
           !Number.isInteger(id) ||
-          id <= 0
+          id <= 0 ||
+          !lojaId
         ) {
           alert(
             "Produto inválido."
@@ -174,6 +180,7 @@ export default function EditarProdutoPage() {
             .from("produtos")
             .select("*")
             .eq("id", id)
+            .eq("loja_id", lojaId)
             .single();
 
           if (error || !data) {
@@ -311,7 +318,7 @@ export default function EditarProdutoPage() {
     return () => {
       cancelado = true;
     };
-  }, [id, router]);
+  }, [id, router, lojaId, carregandoLoja]);
 
   useEffect(() => {
     return () => {
@@ -335,12 +342,10 @@ export default function EditarProdutoPage() {
     }
 
     if (
-      !imagem.type.startsWith(
-        "image/"
-      )
+      !["image/jpeg", "image/png", "image/webp"].includes(imagem.type)
     ) {
       alert(
-        "Selecione um arquivo de imagem."
+        "Selecione uma imagem JPEG, PNG ou WebP."
       );
 
       event.target.value = "";
@@ -518,6 +523,10 @@ export default function EditarProdutoPage() {
             }
           );
 
+        if (blob.type !== "image/webp" || blob.size > 5 * 1024 * 1024) {
+          throw new Error("A imagem deve ser WebP e ter no máximo 5 MB após a compressão.");
+        }
+
         const nomeSemExtensao =
           arquivoOriginal.name
             .replace(
@@ -559,13 +568,12 @@ export default function EditarProdutoPage() {
           arquivo
         );
 
-      const nomeArquivo =
-        `produtos/${id}/${Date.now()}-${crypto.randomUUID()}.webp`;
+      const nomeArquivo = gerarCaminhoImagem(lojaId, "produtos", "webp");
 
       const { error } =
         await supabase.storage
           .from(
-            "product-images"
+            STORAGE_BUCKET
           )
           .upload(
             nomeArquivo,
@@ -588,7 +596,7 @@ export default function EditarProdutoPage() {
       const { data } =
         supabase.storage
           .from(
-            "product-images"
+            STORAGE_BUCKET
           )
           .getPublicUrl(
             nomeArquivo
@@ -599,6 +607,11 @@ export default function EditarProdutoPage() {
 
   const salvarProduto =
     async () => {
+      if (!lojaId || carregandoLoja || !produto || produto.id !== id) {
+        alert("Produto ou loja inválida.");
+        return;
+      }
+
       const precoNumerico =
         converterPreco(preco);
 
@@ -653,7 +666,7 @@ export default function EditarProdutoPage() {
         const imagemUrl =
           await fazerUploadNovaImagem();
 
-        const { error } =
+        const { data, error } =
           await supabase
             .from("produtos")
             .update({
@@ -689,11 +702,16 @@ export default function EditarProdutoPage() {
 
               ativo,
             })
-            .eq("id", id);
+            .eq("id", id)
+            .eq("loja_id", lojaId)
+            .select("id")
+            .single();
 
         if (error) {
           throw error;
         }
+
+        if (!data) throw new Error("Produto não atualizado.");
 
         window.location.replace(
           "/admin/produtos"
@@ -715,6 +733,7 @@ export default function EditarProdutoPage() {
     };
 
   if (
+    carregandoLoja ||
     carregando ||
     !produto
   ) {

@@ -14,7 +14,6 @@ import {
 import Link from "next/link";
 
 import {
-  useEffect,
   useState,
 } from "react";
 
@@ -130,36 +129,37 @@ export default function ConfiguracoesPage() {
   const [temaLoja, setTemaLoja] =
     useState<TemaLoja>("azul-ceu");
 
-  useEffect(() => {
-    if (!loja) {
-      return;
+  // Sincroniza o formulário apenas quando os dados relevantes da loja mudam.
+  const versaoConfiguracoes = loja
+    ? JSON.stringify([
+        loja.id,
+        loja.whatsapp || "",
+        loja.ativo ?? true,
+        loja.retirada_permitida ?? true,
+        loja.tema_admin ?? "azul-escuro",
+        loja.tema_loja ?? "azul-ceu",
+      ])
+    : null;
+
+  const [versaoAnterior, setVersaoAnterior] = useState<string | null>(null);
+
+  if (versaoConfiguracoes !== versaoAnterior) {
+    setVersaoAnterior(versaoConfiguracoes);
+
+    if (loja) {
+      setWhatsapp(loja.whatsapp || "");
+      setLojaAtiva(loja.ativo ?? true);
+      setRetiradaPermitida(loja.retirada_permitida ?? true);
+      setTemaAdmin(loja.tema_admin ?? "azul-escuro");
+      setTemaLoja(loja.tema_loja ?? "azul-ceu");
+    } else {
+      setWhatsapp("");
+      setLojaAtiva(true);
+      setRetiradaPermitida(true);
+      setTemaAdmin("azul-escuro");
+      setTemaLoja("azul-ceu");
     }
-
-    setWhatsapp(
-      loja.whatsapp || ""
-    );
-
-    setLojaAtiva(
-      loja.ativo ?? true
-    );
-
-    setRetiradaPermitida(
-      loja.retirada_permitida ??
-        true
-    );
-
-    setTemaAdmin(
-      loja.tema_admin ??
-        "azul-escuro"
-    );
-
-    setTemaLoja(
-      loja.tema_loja ??
-        "azul-ceu"
-    );
-  }, [
-    loja,
-  ]);
+  }
 
   const normalizarTelefone = (
     valor: string
