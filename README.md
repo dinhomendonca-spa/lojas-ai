@@ -4,6 +4,18 @@ Plataforma de loja online e cardápio digital para pequenos negócios, com paine
 
 O projeto reúne interfaces em React, rotas de API do Next.js e integração com o Supabase para autenticação, dados e armazenamento de imagens.
 
+
+## Versão de desenvolvimento — evidências de qualidade
+
+> Esta `README` descreve a versão atual da branch `main`, que é anterior ao trabalho de qualidade detalhado abaixo. As evidências a seguir foram verificadas na branch [`fix/security-dependencies`](https://github.com/dinhomendonca-spa/lojas-ai/tree/fix/security-dependencies) e **não** significam que os testes e o código dessa branch já estejam na `main`. Para ver o trabalho completo, consulte a branch [`fix/security-dependencies`](https://github.com/dinhomendonca-spa/lojas-ai/tree/fix/security-dependencies).
+
+- 116 testes unitários financeiros aprovados;
+- 286 verificações acumuladas (116 testes unitários financeiros, 116 verificações SQL e de concorrência, 46 verificações HTTP e 8 verificações funcionais);
+- 0 vulnerabilidades npm na última execução;
+- Primeira execução do pipeline de integração contínua (GitHub Actions) aprovada em 41 s;
+- 23 migrations aplicadas localmente.
+
+
 ## Conheça o projeto
 
 - [Abrir loja de demonstração](https://visiteminhaloja.online/loja/loja-ai-demonstracao)
